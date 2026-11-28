@@ -160,6 +160,103 @@ export default function UsersCMS() {
     }
   }, [authFetch, currentUser]);
 
+  // Name Change Requests Governance State
+  const [nameRequests, setNameRequests] = useState([]);
+  const [pendingNameRequestsCount, setPendingNameRequestsCount] = useState(0);
+  const [nameRequestsLoading, setNameRequestsLoading] = useState(false);
+  const [nameRequestFilter, setNameRequestFilter] = useState('all'); // 'all' | 'pending' | 'approved' | 'rejected'
+  const [reviewModalRequest, setReviewModalRequest] = useState(null);
+  const [reviewNote, setReviewNote] = useState('');
+  const [previewBlobUrl, setPreviewBlobUrl] = useState(null);
+  const [previewMimeType, setPreviewMimeType] = useState('');
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+
+  const fetchNameChangeRequests = async () => {
+    if (!currentUser || currentUser.role !== 'admin') return;
+    setNameRequestsLoading(true);
+    try {
+      const res = await authFetch('/api/admin/name-change-requests');
+      if (res.ok) {
+        const data = await res.json();
+        setNameRequests(Array.isArray(data.requests) ? data.requests : []);
+        setPendingNameRequestsCount(data.pendingCount ?? 0);
+      }
+    } catch (err) {
+      console.error('Error fetching name change requests:', err);
+    } finally {
+      setNameRequestsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (currentUser?.role === 'admin') {
+      fetchNameChangeRequests();
+    }
+  }, [currentUser, authFetch]);
+
+  const openNameRequestReviewModal = async (reqItem) => {
+    setReviewModalRequest(reqItem);
+    setReviewNote(reqItem.reviewNote || '');
+    if (previewBlobUrl) {
+      URL.revokeObjectURL(previewBlobUrl);
+      setPreviewBlobUrl(null);
+    }
+    setPreviewMimeType(reqItem.documentMimeType || '');
+    setPreviewError('');
+    setPreviewLoading(true);
+
+    try {
+      const res = await authFetch(`/api/admin/name-change-requests/${reqItem._id}/document`);
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || 'Unable to load uploaded ID document.');
+      }
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      setPreviewBlobUrl(objUrl);
+      setPreviewMimeType(blob.type || reqItem.documentMimeType || 'image/jpeg');
+    } catch (err) {
+      setPreviewError(err.message);
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const closeNameRequestReviewModal = () => {
+    if (previewBlobUrl) {
+      URL.revokeObjectURL(previewBlobUrl);
+      setPreviewBlobUrl(null);
+    }
+    setReviewModalRequest(null);
+    setReviewNote('');
+    setPreviewError('');
+  };
+
+  const handleNameRequestDecision = async (decision) => {
+    if (!reviewModalRequest) return;
+    setActionLoading(true);
+    try {
+      const endpoint = `/api/admin/name-change-requests/${reviewModalRequest._id}/${decision}`;
+      const res = await authFetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reviewNote })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `Failed to ${decision} request.`);
+
+      showToast(data.message || `Name change request ${decision}d.`);
+      closeNameRequestReviewModal();
+      await Promise.all([fetchNameChangeRequests(), fetchUsers()]);
+      window.dispatchEvent(new CustomEvent('ah:name-requests-updated'));
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const fetchWaitlist = async () => {
     setWaitlistLoading(true);
     try {
@@ -769,6 +866,38 @@ export default function UsersCMS() {
           <span>Waiting List</span>
           <span style={{ fontSize: '0.72rem', background: activeTabParam === 'waiting-list' ? 'rgba(164,69,31,0.12)' : 'var(--line)', color: activeTabParam === 'waiting-list' ? 'var(--rust)' : 'var(--taupe)', padding: '2px 7px', borderRadius: '10px' }}>
             {waitlistCounts.all || waitlistEntries.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSearchParams({ tab: 'name-requests' })}
+          style={{
+            background: 'none',
+            border: 'none',
+            borderBottom: activeTabParam === 'name-requests' ? '2px solid var(--rust)' : '2px solid transparent',
+            color: activeTabParam === 'name-requests' ? 'var(--rust)' : 'var(--taupe)',
+            fontWeight: activeTabParam === 'name-requests' ? 600 : 400,
+            fontSize: '0.85rem',
+            letterSpacing: '0.06em',
+            textTransform: 'uppercase',
+            padding: '12px 18px',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px'
+          }}
+        >
+          <span>Name Change Requests{pendingNameRequestsCount > 0 ? ` (${pendingNameRequestsCount})` : ''}</span>
+          <span style={{
+            fontSize: '0.72rem',
+            background: pendingNameRequestsCount > 0 ? 'var(--rust, #A4451F)' : (activeTabParam === 'name-requests' ? 'rgba(164,69,31,0.12)' : 'var(--line)'),
+            color: pendingNameRequestsCount > 0 ? '#FFFFFF' : (activeTabParam === 'name-requests' ? 'var(--rust)' : 'var(--taupe)'),
+            padding: '2px 7px',
+            borderRadius: '10px',
+            fontWeight: pendingNameRequestsCount > 0 ? 700 : 500
+          }}>
+            {pendingNameRequestsCount > 0 ? `${pendingNameRequestsCount} Pending` : nameRequests.length}
           </span>
         </button>
       </div>
@@ -1447,6 +1576,317 @@ export default function UsersCMS() {
                 </tbody>
               </table>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ── TAB 5: NAME CHANGE REQUESTS (ID-VERIFIED GOVERNANCE) ── */}
+      {activeTabParam === 'name-requests' && (
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', padding: '12px 16px', background: '#F7EFE1', border: '1px solid var(--line)', borderRadius: '4px 4px 0 0' }}>
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+              {[
+                { id: 'all', label: `All (${nameRequests.length})` },
+                { id: 'pending', label: `Pending Review (${pendingNameRequestsCount})` },
+                { id: 'approved', label: `Approved (${nameRequests.filter(r => r.status === 'approved').length})` },
+                { id: 'rejected', label: `Rejected (${nameRequests.filter(r => r.status === 'rejected').length})` }
+              ].map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setNameRequestFilter(tab.id)}
+                  style={{
+                    padding: '6px 14px',
+                    borderRadius: '20px',
+                    fontSize: '0.75rem',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.05em',
+                    cursor: 'pointer',
+                    border: '1px solid ' + (nameRequestFilter === tab.id ? 'var(--cocoa-deep)' : 'var(--line)'),
+                    background: nameRequestFilter === tab.id ? 'var(--cocoa-deep)' : 'transparent',
+                    color: nameRequestFilter === tab.id ? '#FCF8F0' : 'var(--taupe)',
+                    fontWeight: nameRequestFilter === tab.id ? 600 : 400
+                  }}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={fetchNameChangeRequests}
+              className="btn btn-outline"
+              style={{ fontSize: '0.75rem', padding: '6px 12px' }}
+            >
+              ↻ Refresh
+            </button>
+          </div>
+
+          <div style={{ background: '#FCF8F0', border: '1px solid var(--line)', borderTop: 'none', borderRadius: '0 0 6px 6px', overflowX: 'auto' }}>
+            {nameRequestsLoading ? (
+              <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--taupe)' }}>Loading name change requests…</div>
+            ) : (
+              (() => {
+                const filteredReqs = nameRequests.filter(r => nameRequestFilter === 'all' ? true : r.status === nameRequestFilter);
+                if (filteredReqs.length === 0) {
+                  return (
+                    <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--taupe)' }}>
+                      No name change requests found for this filter.
+                    </div>
+                  );
+                }
+                return (
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+                    <thead>
+                      <tr style={{ background: '#F7EFE1', borderBottom: '1px solid var(--line)', textAlign: 'left', fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--taupe)' }}>
+                        <th style={{ padding: '12px 16px' }}>Member Account</th>
+                        <th style={{ padding: '12px 16px' }}>Current Legal Name</th>
+                        <th style={{ padding: '12px 16px' }}>Requested Legal Name</th>
+                        <th style={{ padding: '12px 16px' }}>Reason</th>
+                        <th style={{ padding: '12px 16px' }}>Submitted</th>
+                        <th style={{ padding: '12px 16px' }}>Status</th>
+                        <th style={{ padding: '12px 16px', textAlign: 'right' }}>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredReqs.map(reqItem => (
+                        <tr key={reqItem._id} style={{ borderBottom: '1px solid rgba(227,211,184,0.5)' }}>
+                          <td style={{ padding: '12px 16px' }}>
+                            <div style={{ fontWeight: 600, color: 'var(--cocoa-deep)' }}>
+                              {reqItem.userId?.email || 'Unknown Email'}
+                            </div>
+                            <div style={{ fontSize: '0.76rem', color: 'var(--taupe)' }}>
+                              {reqItem.userId?.phone || 'No phone on file'}
+                            </div>
+                          </td>
+                          <td style={{ padding: '12px 16px', color: 'var(--cocoa-deep)' }}>
+                            {reqItem.currentFirstName} {reqItem.currentLastName}
+                          </td>
+                          <td style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--rust, #A4451F)' }}>
+                            {reqItem.requestedFirstName} {reqItem.requestedLastName}
+                          </td>
+                          <td style={{ padding: '12px 16px', color: reqItem.reason ? 'var(--cocoa-deep)' : 'var(--taupe)', maxWidth: '240px' }}>
+                            {reqItem.reason || <em>No reason provided</em>}
+                          </td>
+                          <td style={{ padding: '12px 16px', color: 'var(--taupe)', fontSize: '0.78rem', whiteSpace: 'nowrap' }}>
+                            {new Date(reqItem.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                          </td>
+                          <td style={{ padding: '12px 16px' }}>
+                            <span style={{
+                              padding: '3px 9px',
+                              borderRadius: '12px',
+                              fontSize: '0.72rem',
+                              fontWeight: 600,
+                              textTransform: 'uppercase',
+                              letterSpacing: '0.05em',
+                              background: reqItem.status === 'approved' ? '#EAF3ED' : reqItem.status === 'rejected' ? '#FDF0ED' : '#FAF3D8',
+                              color: reqItem.status === 'approved' ? '#2E6B3E' : reqItem.status === 'rejected' ? '#8B2020' : '#8A6A1E'
+                            }}>
+                              {reqItem.status}
+                            </span>
+                          </td>
+                          <td style={{ padding: '12px 16px', textAlign: 'right' }}>
+                            <button
+                              type="button"
+                              onClick={() => openNameRequestReviewModal(reqItem)}
+                              style={{
+                                padding: '6px 12px',
+                                background: reqItem.status === 'pending' ? 'var(--rust, #A4451F)' : '#FAF5EC',
+                                color: reqItem.status === 'pending' ? '#FFF' : 'var(--cocoa-deep)',
+                                border: reqItem.status === 'pending' ? 'none' : '1px solid #E8DEC8',
+                                borderRadius: '4px',
+                                fontSize: '0.76rem',
+                                fontWeight: 600,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              {reqItem.status === 'pending' ? 'Review ID & Decide' : 'View ID & Record'}
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                );
+              })()
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ── MODAL: REVIEW NAME CHANGE REQUEST & ID DOCUMENT ── */}
+      {reviewModalRequest && (
+        <div
+          onClick={() => !actionLoading && closeNameRequestReviewModal()}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(20, 10, 4, 0.72)', backdropFilter: 'blur(4px)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1.25rem' }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ background: '#FFFDF9', borderRadius: '8px', width: '100%', maxWidth: '720px', maxHeight: '92vh', display: 'flex', flexDirection: 'column', boxShadow: '0 24px 48px rgba(0,0,0,0.3)', border: '1px solid rgba(227, 211, 184, 0.85)', overflow: 'hidden' }}
+          >
+            <div style={{ padding: '1.15rem 1.5rem', borderBottom: '1px solid var(--line)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--cocoa-deep, #2B2015)', color: '#F7EFE1' }}>
+              <div>
+                <div style={{ fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: '0.12em', color: 'var(--gold, #C89B4A)' }}>
+                  Government ID Verification · Legal Name Governance
+                </div>
+                <h3 style={{ fontFamily: 'var(--f-display)', fontSize: '1.3rem', color: '#F7EFE1', margin: '2px 0 0' }}>
+                  Review Name Change Request
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={closeNameRequestReviewModal}
+                style={{ background: 'none', border: 'none', color: '#F7EFE1', fontSize: '1.4rem', cursor: 'pointer' }}
+              >
+                &times;
+              </button>
+            </div>
+
+            <div style={{ padding: '1.25rem 1.5rem', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              {/* Comparison Grid */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', background: '#FAF6EF', padding: '1rem 1.25rem', borderRadius: '6px', border: '1px solid rgba(227, 211, 184, 0.8)' }}>
+                <div>
+                  <div style={{ fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--taupe)', marginBottom: '4px' }}>
+                    Current Legal Name
+                  </div>
+                  <div style={{ fontSize: '1.05rem', fontWeight: 600, color: 'var(--cocoa-deep)' }}>
+                    {reviewModalRequest.currentFirstName} {reviewModalRequest.currentLastName}
+                  </div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--taupe)', marginTop: '4px' }}>
+                    {reviewModalRequest.userId?.email} · {reviewModalRequest.userId?.phone || 'No phone'}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--rust, #A4451F)', marginBottom: '4px', fontWeight: 600 }}>
+                    Requested Legal Name
+                  </div>
+                  <div style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--rust, #A4451F)' }}>
+                    {reviewModalRequest.requestedFirstName} {reviewModalRequest.requestedLastName}
+                  </div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--taupe)', marginTop: '4px' }}>
+                    Submitted {new Date(reviewModalRequest.createdAt).toLocaleString()}
+                  </div>
+                </div>
+              </div>
+
+              {/* Reason */}
+              <div style={{ fontSize: '0.86rem', color: 'var(--cocoa-deep)' }}>
+                <strong style={{ color: 'var(--taupe)', textTransform: 'uppercase', fontSize: '0.72rem', letterSpacing: '0.08em', display: 'block', marginBottom: '2px' }}>
+                  Member Reason for Change
+                </strong>
+                {reviewModalRequest.reason || 'No reason provided.'}
+              </div>
+
+              {/* Embedded Government ID Preview */}
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                  <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--taupe)', fontWeight: 600 }}>
+                    Uploaded Government ID Document ({reviewModalRequest.documentOriginalName || reviewModalRequest.documentMimeType})
+                  </span>
+                  {previewBlobUrl && (
+                    <a
+                      href={previewBlobUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ fontSize: '0.76rem', color: 'var(--rust, #A4451F)', fontWeight: 600, textDecoration: 'underline' }}
+                    >
+                      Open Full Document ↗
+                    </a>
+                  )}
+                </div>
+
+                <div style={{ background: '#1E1610', borderRadius: '6px', minHeight: '280px', maxHeight: '380px', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', border: '1px solid rgba(227, 211, 184, 0.8)' }}>
+                  {previewLoading ? (
+                    <span style={{ color: '#F7EFE1', fontSize: '0.85rem' }}>Decrypting &amp; loading Government ID preview…</span>
+                  ) : previewError ? (
+                    <span style={{ color: '#F5C6BC', fontSize: '0.85rem', padding: '1rem' }}>{previewError}</span>
+                  ) : previewBlobUrl ? (
+                    previewMimeType === 'application/pdf' ? (
+                      <iframe
+                        src={previewBlobUrl}
+                        title="Government ID PDF Preview"
+                        style={{ width: '100%', height: '360px', border: 'none', background: '#FFF' }}
+                      />
+                    ) : (
+                      <img
+                        src={previewBlobUrl}
+                        alt="Uploaded Government ID"
+                        style={{ maxWidth: '100%', maxHeight: '360px', objectFit: 'contain' }}
+                      />
+                    )
+                  ) : (
+                    <span style={{ color: '#F7EFE1', fontSize: '0.85rem' }}>No preview available</span>
+                  )}
+                </div>
+              </div>
+
+              {/* Admin Note */}
+              <div>
+                <label style={{ display: 'block', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--taupe)', fontWeight: 600, marginBottom: '4px' }}>
+                  Reviewer Note (Optional — shown to member if rejected)
+                </label>
+                <input
+                  type="text"
+                  value={reviewNote}
+                  disabled={reviewModalRequest.status !== 'pending'}
+                  onChange={(e) => setReviewNote(e.target.value)}
+                  placeholder="e.g. Verified against Nigerian International Passport"
+                  style={{ width: '100%', padding: '0.6rem', border: '1px solid rgba(0,0,0,0.18)', borderRadius: '4px', fontSize: '0.85rem' }}
+                />
+              </div>
+            </div>
+
+            <div style={{ padding: '1rem 1.5rem', borderTop: '1px solid var(--line)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#FAF6EF' }}>
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={closeNameRequestReviewModal}
+                className="btn btn-outline"
+                style={{ padding: '8px 16px', fontSize: '0.8rem' }}
+              >
+                Close
+              </button>
+
+              {reviewModalRequest.status === 'pending' && (
+                <div style={{ display: 'flex', gap: '10px' }}>
+                  <button
+                    type="button"
+                    disabled={actionLoading}
+                    onClick={() => handleNameRequestDecision('reject')}
+                    style={{
+                      background: '#FDF0ED',
+                      border: '1px solid #E8A8A8',
+                      color: '#8B2020',
+                      padding: '8px 18px',
+                      borderRadius: '4px',
+                      fontSize: '0.82rem',
+                      fontWeight: 600,
+                      cursor: actionLoading ? 'not-allowed' : 'pointer'
+                    }}
+                  >
+                    {actionLoading ? 'Processing…' : 'Reject'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={actionLoading}
+                    onClick={() => handleNameRequestDecision('approve')}
+                    style={{
+                      background: '#2E6B3E',
+                      border: 'none',
+                      color: '#FFFFFF',
+                      padding: '8px 20px',
+                      borderRadius: '4px',
+                      fontSize: '0.82rem',
+                      fontWeight: 600,
+                      cursor: actionLoading ? 'not-allowed' : 'pointer'
+                    }}
+                  >
+                    {actionLoading ? 'Processing…' : 'Approve & Update Name'}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

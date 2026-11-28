@@ -17,6 +17,31 @@ router.get('/', async (req, res) => {
   }
 });
 
+// Cancel an unpaid pending event booking (atomic one-way state machine; PAID records are immutable)
+router.post('/bookings/:id/cancel', async (req, res) => {
+  try {
+    const updated = await EventBooking.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        paymentStatus: 'PENDING',
+        status: { $nin: ['cancelled', 'confirmed', 'refunded'] }
+      },
+      { $set: { paymentStatus: 'CANCELLED', status: 'cancelled' } },
+      { new: true }
+    );
+
+    return res.status(200).json({
+      success: true,
+      cancelled: Boolean(updated),
+      message: updated ? 'Event booking marked as cancelled.' : 'No-op: booking already resolved.',
+      booking: updated
+    });
+  } catch (err) {
+    console.error('Error cancelling event booking:', err);
+    res.status(500).json({ success: false, error: 'Failed to cancel event booking' });
+  }
+});
+
 router.get('/:slug', async (req, res) => {
   try {
     const event = await EventRecord.findOne({ slug: req.params.slug, status: 'published' });
@@ -64,11 +89,38 @@ router.post('/:id/book', async (req, res) => {
 
     const totalKobo = (event.priceKobo || 0) * qty;
 
-    // If paid event, initialize Paystack transaction
+    let associatedUser = req.user?.id || req.user?._id || req.body.userId || null;
+    if (!associatedUser && req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
+      try {
+        const jwt = require('jsonwebtoken');
+        const token = req.headers.authorization.slice(7);
+        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        if (decoded && (decoded.sub || decoded.id || decoded._id)) {
+          associatedUser = decoded.sub || decoded.id || decoded._id;
+        }
+      } catch (e) {}
+    }
+
+    // If paid event, create PENDING EventBooking and initialize Paystack transaction
     if (totalKobo > 0) {
       const paystack = require('../services/paystack');
       const reference = paystack.generateReference('AH-EVENT');
-      const callbackUrl = `${req.protocol}://${req.get('host')}/payment/verify`;
+      const eventPath = event.slug ? `/events/${event.slug}` : '/events';
+      const callbackUrl = `${req.protocol}://${req.get('host')}${eventPath}?reference=${reference}`;
+
+      const pendingBooking = new EventBooking({
+        event: event._id,
+        user: associatedUser || undefined,
+        customerName: nameCheck.normalized,
+        customerEmail: emailCheck.normalized,
+        customerPhone: normalizedPhone,
+        ticketQuantity: qty,
+        amountPaidKobo: totalKobo,
+        paymentReference: reference,
+        paymentStatus: 'PENDING',
+        status: 'pending_payment'
+      });
+      await pendingBooking.save();
 
       const pData = await paystack.initialize({
         email: emailCheck.normalized,
@@ -78,11 +130,12 @@ router.post('/:id/book', async (req, res) => {
         metadata: {
           paymentType: 'event_ticket',
           eventId: event._id.toString(),
+          bookingId: pendingBooking._id.toString(),
           customerName: nameCheck.normalized,
           customerEmail: emailCheck.normalized,
           customerPhone: normalizedPhone,
           ticketQuantity: qty,
-          userId: req.user?.id || undefined
+          userId: associatedUser ? associatedUser.toString() : undefined
         }
       });
 
@@ -90,13 +143,16 @@ router.post('/:id/book', async (req, res) => {
         success: true,
         requiresPayment: true,
         authorizationUrl: pData.authorization_url,
-        reference: pData.reference
+        accessCode: pData.access_code,
+        reference: pData.reference,
+        booking: pendingBooking
       });
     }
 
     // Free event: Confirm immediately
     const booking = new EventBooking({
       event: event._id,
+      user: associatedUser || undefined,
       customerName: nameCheck.normalized,
       customerEmail: emailCheck.normalized,
       customerPhone: normalizedPhone,
@@ -105,9 +161,6 @@ router.post('/:id/book', async (req, res) => {
       paymentStatus: 'PAID',
       status: 'confirmed'
     });
-    
-    // Optional link to logged-in user
-    if (req.user) booking.user = req.user.id;
     
     await booking.save();
     

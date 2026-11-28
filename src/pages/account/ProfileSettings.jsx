@@ -1,14 +1,12 @@
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
 import styles from './AccountLayout.module.css';
-import { validatePhone, hasSignedWaiver } from '../../utils/validation';
+import { validateName, validatePhone, hasSignedWaiver } from '../../utils/validation';
 
 export default function ProfileSettings() {
   const { user, authFetch, refreshUser, updateUser } = useAuth();
 
   const [formData, setFormData] = useState({
-    firstName: user.firstName || '',
-    lastName: user.lastName || '',
     phone: user.phone || '',
     emergencyContactName: user.emergencyContactName || '',
     emergencyContactPhone: user.emergencyContactPhone || '',
@@ -25,12 +23,105 @@ export default function ProfileSettings() {
   const [waiverAgreementHtml, setWaiverAgreementHtml] = useState('');
   const [loadingAgreement, setLoadingAgreement] = useState(false);
 
+  // Name Change Request State
+  const [latestNameRequest, setLatestNameRequest] = useState(null);
+  const [showNameChangeModal, setShowNameChangeModal] = useState(false);
+  const [nameChangeForm, setNameChangeForm] = useState({
+    requestedFirstName: user.firstName || '',
+    requestedLastName: user.lastName || '',
+    reason: ''
+  });
+  const [idDocumentFile, setIdDocumentFile] = useState(null);
+  const [nameChangeSubmitting, setNameChangeSubmitting] = useState(false);
+  const [nameChangeError, setNameChangeError] = useState('');
+
   const [status, setStatus] = useState('');
   const [loading, setLoading] = useState(false);
 
   const isWaiverSigned = hasSignedWaiver(user);
   const signedDate = user.waiver?.signedAt || user.waiverSignedAt || user.waiverDate;
   const initials = `${user.firstName?.[0] || ''}${user.lastName?.[0] || ''}`.toUpperCase() || 'A';
+
+  const fetchLatestNameRequest = useCallback(async () => {
+    try {
+      const res = await authFetch('/api/user/name-change-request/latest');
+      if (res.ok) {
+        const data = await res.json();
+        setLatestNameRequest(data.request || null);
+      }
+    } catch (err) {
+      console.warn('Could not load latest name change request:', err);
+    }
+  }, [authFetch]);
+
+  useEffect(() => {
+    fetchLatestNameRequest();
+  }, [fetchLatestNameRequest]);
+
+  async function handleNameChangeSubmit(e) {
+    e.preventDefault();
+    setNameChangeError('');
+
+    const firstCheck = validateName(nameChangeForm.requestedFirstName, 'Requested first name');
+    if (!firstCheck.valid) {
+      setNameChangeError(firstCheck.error);
+      return;
+    }
+    const lastCheck = validateName(nameChangeForm.requestedLastName, 'Requested last name');
+    if (!lastCheck.valid) {
+      setNameChangeError(lastCheck.error);
+      return;
+    }
+
+    if (
+      firstCheck.normalized.toLowerCase() === (user.firstName || '').trim().toLowerCase() &&
+      lastCheck.normalized.toLowerCase() === (user.lastName || '').trim().toLowerCase()
+    ) {
+      setNameChangeError('Requested name matches your current legal name on file.');
+      return;
+    }
+
+    if (!idDocumentFile) {
+      setNameChangeError('Please upload a valid Government ID (.jpg, .jpeg, .png, or .pdf, max 5MB).');
+      return;
+    }
+
+    const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'application/pdf'];
+    if (!allowedMimes.includes(idDocumentFile.type)) {
+      setNameChangeError('Only .jpg, .jpeg, .png, or .pdf files are accepted.');
+      return;
+    }
+
+    if (idDocumentFile.size > 5 * 1024 * 1024) {
+      setNameChangeError('File size exceeds the 5MB limit. Please choose a smaller file.');
+      return;
+    }
+
+    setNameChangeSubmitting(true);
+    try {
+      const payload = new FormData();
+      payload.append('requestedFirstName', firstCheck.normalized);
+      payload.append('requestedLastName', lastCheck.normalized);
+      payload.append('reason', nameChangeForm.reason || '');
+      payload.append('document', idDocumentFile);
+
+      const res = await authFetch('/api/user/name-change-request', {
+        method: 'POST',
+        body: payload
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to submit name change request');
+
+      setLatestNameRequest(data.request);
+      setShowNameChangeModal(false);
+      setIdDocumentFile(null);
+      setStatus(data.message || 'Name change request submitted for Super Admin review.');
+    } catch (err) {
+      setNameChangeError(err.message);
+    } finally {
+      setNameChangeSubmitting(false);
+    }
+  }
 
   async function handleRemovePhoto() {
     setStatus('');
@@ -215,24 +306,97 @@ export default function ProfileSettings() {
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: '1rem', marginBottom: '1rem' }}>
-            <div style={{ flex: 1 }}>
-              <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--taupe)', marginBottom: '0.25rem' }}>First Name</label>
-              <input
-                type="text"
-                value={formData.firstName}
-                onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
-                style={{ width: '100%', padding: '0.5rem', border: '1px solid rgba(0,0,0,0.1)' }}
-              />
+          <div style={{ marginBottom: '1rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.5rem' }}>
+              <span style={{ fontSize: '0.8rem', color: 'var(--taupe)' }}>
+                Legal Name (Locked for Liability Waiver Audit Integrity)
+              </span>
+              <button
+                type="button"
+                disabled={latestNameRequest?.status === 'pending'}
+                onClick={() => {
+                  setNameChangeForm({
+                    requestedFirstName: user.firstName || '',
+                    requestedLastName: user.lastName || '',
+                    reason: ''
+                  });
+                  setIdDocumentFile(null);
+                  setNameChangeError('');
+                  setShowNameChangeModal(true);
+                }}
+                style={{
+                  background: latestNameRequest?.status === 'pending' ? '#EBE4D8' : '#FAF6EF',
+                  border: '1px solid rgba(164, 69, 31, 0.35)',
+                  color: latestNameRequest?.status === 'pending' ? 'var(--taupe)' : 'var(--rust, #A4451F)',
+                  padding: '6px 12px',
+                  borderRadius: '4px',
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  cursor: latestNameRequest?.status === 'pending' ? 'not-allowed' : 'pointer'
+                }}
+              >
+                Request Name Change
+              </button>
             </div>
-            <div style={{ flex: 1 }}>
-              <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--taupe)', marginBottom: '0.25rem' }}>Last Name</label>
-              <input
-                type="text"
-                value={formData.lastName}
-                onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
-                style={{ width: '100%', padding: '0.5rem', border: '1px solid rgba(0,0,0,0.1)' }}
-              />
+
+            {latestNameRequest?.status === 'pending' && (
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  background: '#FEF7E0',
+                  border: '1px solid #E6C775',
+                  color: '#8B5E00',
+                  padding: '7px 12px',
+                  borderRadius: '6px',
+                  fontSize: '0.82rem',
+                  fontWeight: 600,
+                  marginBottom: '0.75rem'
+                }}
+              >
+                <span>⏳ Name Change Pending Review: {latestNameRequest.requestedFirstName} {latestNameRequest.requestedLastName}</span>
+              </div>
+            )}
+
+            {latestNameRequest?.status === 'rejected' && (
+              <div
+                style={{
+                  background: '#FFF5F2',
+                  border: '1px solid rgba(184, 95, 60, 0.35)',
+                  color: '#8A3214',
+                  padding: '8px 12px',
+                  borderRadius: '6px',
+                  fontSize: '0.8rem',
+                  marginBottom: '0.75rem'
+                }}
+              >
+                <strong>Previous Name Change Request Declined:</strong>{' '}
+                {latestNameRequest.reviewNote || 'Please upload a clearer government-issued ID to submit a new request.'}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
+              <div style={{ flex: '1 1 200px' }}>
+                <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--taupe)', marginBottom: '0.25rem' }}>First Name</label>
+                <input
+                  type="text"
+                  value={user.firstName || ''}
+                  readOnly
+                  aria-readonly="true"
+                  style={{ width: '100%', padding: '0.5rem', border: '1px solid rgba(0,0,0,0.1)', background: '#F5EFE6', color: 'var(--cocoa-deep)', cursor: 'not-allowed' }}
+                />
+              </div>
+              <div style={{ flex: '1 1 200px' }}>
+                <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--taupe)', marginBottom: '0.25rem' }}>Last Name</label>
+                <input
+                  type="text"
+                  value={user.lastName || ''}
+                  readOnly
+                  aria-readonly="true"
+                  style={{ width: '100%', padding: '0.5rem', border: '1px solid rgba(0,0,0,0.1)', background: '#F5EFE6', color: 'var(--cocoa-deep)', cursor: 'not-allowed' }}
+                />
+              </div>
             </div>
           </div>
           <div>
@@ -425,6 +589,146 @@ export default function ProfileSettings() {
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Request Name Change Modal (ID-Verified Governance) */}
+      {showNameChangeModal && (
+        <div
+          onClick={() => !nameChangeSubmitting && setShowNameChangeModal(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(20, 10, 4, 0.72)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 2050,
+            padding: '16px',
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: '#FFFDF9',
+              borderRadius: '8px',
+              maxWidth: '520px',
+              width: '100%',
+              maxHeight: '90vh',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              border: '1px solid rgba(227, 211, 184, 0.9)',
+            }}
+          >
+            <div style={{ background: 'var(--cocoa-deep, #2B2015)', color: '#F7EFE1', padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <div style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.12em', color: 'var(--gold, #C89B4A)' }}>
+                  Identity Verification Required
+                </div>
+                <h3 style={{ margin: '2px 0 0', fontFamily: "'Fraunces', serif", fontWeight: 400, color: '#F7EFE1' }}>
+                  Request Legal Name Change
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={nameChangeSubmitting}
+                onClick={() => setShowNameChangeModal(false)}
+                style={{ background: 'none', border: 'none', color: '#F7EFE1', fontSize: '20px', cursor: 'pointer' }}
+              >
+                &times;
+              </button>
+            </div>
+
+            <form onSubmit={handleNameChangeSubmit} style={{ padding: '20px 24px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--taupe)', lineHeight: 1.5 }}>
+                To protect your signed Liability Waiver audit record, legal name updates require a valid government-issued ID and Super Admin approval.
+              </p>
+
+              {nameChangeError && (
+                <div style={{ background: '#FFF5F2', border: '1px solid rgba(184, 95, 60, 0.4)', color: '#8A3214', padding: '10px 12px', borderRadius: '6px', fontSize: '0.82rem' }}>
+                  {nameChangeError}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+                <div style={{ flex: '1 1 180px' }}>
+                  <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--taupe)', marginBottom: '4px' }}>
+                    Requested First Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={nameChangeForm.requestedFirstName}
+                    onChange={(e) => setNameChangeForm({ ...nameChangeForm, requestedFirstName: e.target.value })}
+                    style={{ width: '100%', padding: '0.55rem', border: '1px solid rgba(0,0,0,0.15)', borderRadius: '4px' }}
+                  />
+                </div>
+                <div style={{ flex: '1 1 180px' }}>
+                  <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--taupe)', marginBottom: '4px' }}>
+                    Requested Last Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={nameChangeForm.requestedLastName}
+                    onChange={(e) => setNameChangeForm({ ...nameChangeForm, requestedLastName: e.target.value })}
+                    style={{ width: '100%', padding: '0.55rem', border: '1px solid rgba(0,0,0,0.15)', borderRadius: '4px' }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--taupe)', marginBottom: '4px' }}>
+                  Reason for Change (Optional)
+                </label>
+                <textarea
+                  rows="2"
+                  placeholder="e.g. Marriage certificate, spelling correction on registration..."
+                  value={nameChangeForm.reason}
+                  onChange={(e) => setNameChangeForm({ ...nameChangeForm, reason: e.target.value })}
+                  style={{ width: '100%', padding: '0.55rem', border: '1px solid rgba(0,0,0,0.15)', borderRadius: '4px' }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--taupe)', marginBottom: '4px' }}>
+                  Valid Government ID (.jpg, .jpeg, .png, .pdf · Max 5MB) *
+                </label>
+                <input
+                  type="file"
+                  required
+                  accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
+                  onChange={(e) => setIdDocumentFile(e.target.files?.[0] || null)}
+                  style={{ width: '100%', padding: '0.45rem', border: '1px dashed rgba(164, 69, 31, 0.4)', borderRadius: '4px', background: '#FAF6EF', fontSize: '0.82rem' }}
+                />
+                {idDocumentFile && (
+                  <div style={{ fontSize: '0.75rem', color: 'var(--taupe)', marginTop: '4px' }}>
+                    Selected: <strong>{idDocumentFile.name}</strong> ({(idDocumentFile.size / 1024 / 1024).toFixed(2)} MB)
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '6px', paddingTop: '12px', borderTop: '1px solid rgba(0,0,0,0.08)' }}>
+                <button
+                  type="button"
+                  disabled={nameChangeSubmitting}
+                  onClick={() => setShowNameChangeModal(false)}
+                  style={{ background: 'none', border: '1px solid rgba(0,0,0,0.15)', padding: '8px 16px', borderRadius: '4px', fontSize: '0.82rem', cursor: 'pointer' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={nameChangeSubmitting}
+                  style={{ background: 'var(--rust, #A4451F)', color: '#F7EFE1', border: 'none', padding: '8px 18px', borderRadius: '4px', fontSize: '0.82rem', fontWeight: 600, cursor: nameChangeSubmitting ? 'not-allowed' : 'pointer' }}
+                >
+                  {nameChangeSubmitting ? 'Uploading & Submitting...' : 'Submit for Approval'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -1,14 +1,33 @@
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Outlet, NavLink, Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import Icon from '../components/ui/Icon';
 import styles from './AdminLayout.module.css';
 
 export default function AdminLayout() {
-  const { user, logout } = useAuth();
+  const { user, logout, authFetch } = useAuth();
   const navigate = useNavigate();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [pendingNameRequests, setPendingNameRequests] = useState(0);
   const location = useLocation();
+
+  const fetchPendingNameRequests = useCallback(async () => {
+    if (!user || user.role !== 'admin') return;
+    try {
+      const res = await authFetch('/api/admin/name-change-requests?status=pending');
+      if (res.ok) {
+        const data = await res.json();
+        setPendingNameRequests(data.pendingCount ?? (data.requests?.length || 0));
+      }
+    } catch (_) {}
+  }, [user, authFetch]);
+
+  useEffect(() => {
+    fetchPendingNameRequests();
+    const handler = () => fetchPendingNameRequests();
+    window.addEventListener('ah:name-requests-updated', handler);
+    return () => window.removeEventListener('ah:name-requests-updated', handler);
+  }, [fetchPendingNameRequests]);
 
   // Basic guard (middleware also protects the API, but we protect the UI here too)
   if (!user || !['admin', 'content_editor', 'finance'].includes(user.role)) {
@@ -169,6 +188,16 @@ export default function AdminLayout() {
               </span>
               <Link to="/admin/users" className={isLinkActive('/admin/users') ? styles.active : ''} onClick={() => setIsMobileMenuOpen(false)}>
                 <Icon name="site-content" size={16} className={styles.navIcon} /> Member Directory
+              </Link>
+              <Link to="/admin/users?tab=name-requests" className={isLinkActive('/admin/users', 'name-requests') ? styles.active : ''} onClick={() => setIsMobileMenuOpen(false)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <span style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                  <Icon name="site-content" size={16} className={styles.navIcon} /> Name Requests
+                </span>
+                {pendingNameRequests > 0 && (
+                  <span style={{ background: 'var(--rust, #A4451F)', color: '#FFF', fontSize: '0.68rem', fontWeight: 700, padding: '1px 7px', borderRadius: '999px' }}>
+                    {pendingNameRequests}
+                  </span>
+                )}
               </Link>
               <Link to="/admin/users?tab=staff" className={isLinkActive('/admin/users', 'staff') ? styles.active : ''} onClick={() => setIsMobileMenuOpen(false)}>
                 <Icon name="classes" size={16} className={styles.navIcon} /> Staff Management

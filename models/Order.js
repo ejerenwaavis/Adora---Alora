@@ -32,7 +32,7 @@ const orderSchema = new mongoose.Schema({
   
   paymentStatus: {
     type: String,
-    enum: ['PENDING', 'PAID', 'FAILED'],
+    enum: ['PENDING', 'PAID', 'FAILED', 'CANCELLED'],
     default: 'PENDING'
   },
   paymentReference: { type: String }, // From Paystack

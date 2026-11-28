@@ -52,12 +52,12 @@ app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc:     ["'self'"],
-      scriptSrc:      ["'self'", "'unsafe-inline'"], // Vite dev injects inline scripts
-      styleSrc:       ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+      scriptSrc:      ["'self'", "'unsafe-inline'", 'https://js.paystack.co', 'https://checkout.paystack.com'],
+      styleSrc:       ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://paystack.com', 'https://checkout.paystack.com'],
       fontSrc:        ["'self'", 'https://fonts.gstatic.com'],
       imgSrc:         ["'self'", 'data:', 'blob:', 'https:'],
-      connectSrc:     ["'self'", 'https://api.paystack.co'],
-      frameSrc:       ["'self'", 'https://maps.google.com', 'https://www.google.com'],
+      connectSrc:     ["'self'", 'https://api.paystack.co', 'https://checkout.paystack.com', 'https://standard.paystack.co', 'https://paystack.com', 'https://*.pusher.com', 'wss://*.pusher.com'],
+      frameSrc:       ["'self'", 'blob:', 'https://maps.google.com', 'https://www.google.com', 'https://checkout.paystack.com', 'https://standard.paystack.co', 'https://js.paystack.co'],
     },
   },
   crossOriginEmbedderPolicy: false,

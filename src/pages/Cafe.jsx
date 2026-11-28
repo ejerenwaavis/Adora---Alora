@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import Eyebrow from '../components/ui/Eyebrow.jsx';
 import Button from '../components/ui/Button.jsx';
@@ -10,6 +10,7 @@ import HoneypotField from '../components/common/HoneypotField';
 import OrderConfirmationModal from '../components/OrderConfirmationModal';
 import { useToast } from '../contexts/ToastContext';
 import { validateName, validateEmail, validatePhone } from '../utils/validation';
+import { openPaystackInline } from '../utils/paystackInline';
 
 export default function Cafe() {
   const [menuData, setMenuData] = useState([]);
@@ -45,6 +46,110 @@ export default function Cafe() {
   const [formErrors, setFormErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // One-way synchronous lock per checkout session (prevents duplicate API calls / status race conditions)
+  const isResolvedRef = useRef(false);
+  const isInlineOpenRef = useRef(false);
+  const pollIntervalRef = useRef(null);
+
+  const clearPendingSessionStorage = () => {
+    sessionStorage.removeItem('ah_pending_order_ref');
+    sessionStorage.removeItem('ah_pending_order_id');
+    sessionStorage.removeItem('ah_checkout_start_time');
+  };
+
+  const restoreCartFromBackup = () => {
+    try {
+      const bStr = sessionStorage.getItem('ah_backup_cart');
+      if (bStr) {
+        const bCart = JSON.parse(bStr);
+        if (Array.isArray(bCart) && bCart.length > 0) {
+          setCart(bCart);
+          localStorage.setItem('aora_cart', JSON.stringify(bCart));
+        }
+      }
+    } catch (_) {}
+  };
+
+  // Synchronous onClose handler for Paystack Inline & manual cancel
+  const handleCancelCheckout = (orderIdOverride = null) => {
+    if (isResolvedRef.current) return;
+    isResolvedRef.current = true;
+    isInlineOpenRef.current = false;
+
+    if (pollIntervalRef.current) {
+      clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = null;
+    }
+
+    const pendingOrderId =
+      (typeof orderIdOverride === 'string' && orderIdOverride) ||
+      sessionStorage.getItem('ah_pending_order_id');
+
+    // 1. Immediately wipe pending checkout keys from sessionStorage
+    clearPendingSessionStorage();
+
+    // 2. Immediately close the awaiting-payment modal & restore cart so guest can keep shopping
+    setShowConfirmation(false);
+    setIsSubmitting(false);
+    setConfirmationState('verifying');
+    setOrderError(null);
+    restoreCartFromBackup();
+
+    // 3. Fire a single background cancellation call (atomic PENDING -> CANCELLED on backend)
+    if (pendingOrderId) {
+      fetch(`/api/orders/${pendingOrderId}/cancel`, { method: 'POST' }).catch(() => {});
+    }
+  };
+
+  const verifyCafePayment = async (ref, fallbackOrder = null) => {
+    setConfirmationState('verifying');
+    setShowConfirmation(true);
+    try {
+      const res = await fetch(`/api/payments/verify/${encodeURIComponent(ref)}`);
+      const data = await res.json();
+      if (data.success && (data.status === 'success' || data.order)) {
+        clearPendingSessionStorage();
+        sessionStorage.removeItem('ah_backup_cart');
+        localStorage.removeItem('aora_cart');
+        setCart([]);
+
+        let orderData = data.order || fallbackOrder;
+        if ((!orderData || !orderData.items) && (data.orderId || fallbackOrder?._id)) {
+          try {
+            const ordRes = await fetch(`/api/orders/${data.orderId || fallbackOrder._id}`);
+            if (ordRes.ok) {
+              const ordJson = await ordRes.json();
+              orderData = ordJson.order || orderData;
+            }
+          } catch (_) {}
+        }
+
+        setConfirmedOrder(orderData || {
+          orderNumber: data.orderNumber || `#AH-${ref.slice(-6).toUpperCase()}`,
+          customerName: data.customerName || user?.firstName || 'Aora Guest',
+          totalAmountKobo: (data.amountNaira || 0) * 100,
+          items: []
+        });
+        setConfirmationState('success');
+        setIsSubmitting(false);
+        return true;
+      }
+
+      if (data.status === 'cancelled' || data.gatewayStatus === 'abandoned' || data.gatewayStatus === 'failed') {
+        clearPendingSessionStorage();
+        restoreCartFromBackup();
+        setShowConfirmation(false);
+        setIsSubmitting(false);
+        setOrderError(null);
+        return true;
+      }
+      return false;
+    } catch (err) {
+      console.warn('Payment verification error:', err);
+      return false;
+    }
+  };
+
   // Check if redirected from Paystack or verify callback
   useEffect(() => {
     const ref = searchParams.get('reference') || searchParams.get('trxref');
@@ -52,58 +157,16 @@ export default function Cafe() {
     const orderIdParam = searchParams.get('orderId');
 
     if (ref) {
-      localStorage.removeItem('aora_cart');
-      setCart([]);
-      setConfirmationState('verifying');
-      setShowConfirmation(true);
-
-      fetch(`/api/payments/verify/${encodeURIComponent(ref)}`)
-        .then(res => res.json())
-        .then(async (data) => {
-          if (data.success && (data.status === 'success' || data.order)) {
-            let orderData = data.order;
-            if (!orderData && data.orderId) {
-              try {
-                const ordRes = await fetch(`/api/orders/${data.orderId}`);
-                if (ordRes.ok) {
-                  const ordJson = await ordRes.json();
-                  orderData = ordJson.order;
-                }
-              } catch (e) {
-                console.warn('Could not fetch full order details:', e);
-              }
-            }
-            if (orderData) {
-              setConfirmedOrder(orderData);
-            } else {
-              setConfirmedOrder({
-                orderNumber: data.orderNumber || `#AH-${ref.slice(-6).toUpperCase()}`,
-                customerName: data.customerName || user?.firstName || 'Aora Guest',
-                totalAmountKobo: (data.amountNaira || 0) * 100,
-                items: []
-              });
-            }
-            setConfirmationState('success');
-          } else {
-            setConfirmationState('failed');
-            setOrderError({
-              message: data.message || data.gateway_response || 'Payment was not completed by the bank.',
-              gateway_response: data.gateway_response
-            });
-          }
-        })
-        .catch(err => {
-          console.error('Verification error on cafe page:', err);
-          setConfirmationState('failed');
-          setOrderError({ message: 'Unable to verify payment with the server. Please check your account or contact concierge.' });
-        })
-        .finally(() => {
-          setSearchParams({}, { replace: true });
-        });
+      isResolvedRef.current = true;
+      verifyCafePayment(ref).finally(() => {
+        setSearchParams({}, { replace: true });
+      });
       return;
     }
 
     if (isSuccess && orderIdParam) {
+      isResolvedRef.current = true;
+      clearPendingSessionStorage();
       localStorage.removeItem('aora_cart');
       setCart([]);
       setConfirmationState('verifying');
@@ -116,14 +179,11 @@ export default function Cafe() {
             setConfirmedOrder(data.order);
             setConfirmationState('success');
           } else {
-            setConfirmationState('failed');
-            setOrderError({ message: 'Order was placed but receipt details could not be retrieved.' });
+            setShowConfirmation(false);
           }
         })
-        .catch(err => {
-          console.warn('Could not load confirmed order:', err);
-          setConfirmationState('failed');
-          setOrderError({ message: 'Could not load order details.' });
+        .catch(() => {
+          setShowConfirmation(false);
         })
         .finally(() => {
           setSearchParams({}, { replace: true });
@@ -131,147 +191,123 @@ export default function Cafe() {
     }
   }, [searchParams, setSearchParams]);
 
-  // Handle tab refocus / return from Paystack checkout (e.g. user cancelled or pressed Back)
+  // Fallback Secondary Verification on Reload / Redirect Return (ONLY when a pending ref exists in sessionStorage and !isResolvedRef.current and Inline popup is not open)
   useEffect(() => {
-    let checkInterval = null;
-    let isChecking = false;
+    const startFallbackPolling = () => {
+      if (isResolvedRef.current || isInlineOpenRef.current) return;
 
-    const handleReturnToPage = () => {
       const pendingRef = sessionStorage.getItem('ah_pending_order_ref');
       const pendingOrderId = sessionStorage.getItem('ah_pending_order_id');
       const startTimeStr = sessionStorage.getItem('ah_checkout_start_time');
       const startTime = startTimeStr ? parseInt(startTimeStr, 10) : 0;
 
-      // Only trigger if we actually had a pending checkout session started recently (within 3 mins)
-      if (!pendingRef && !pendingOrderId && confirmationState !== 'redirecting') return;
+      if (!pendingRef) return;
       if (startTime && (Date.now() - startTime) > 3 * 60 * 1000) {
-        sessionStorage.removeItem('ah_pending_order_ref');
-        sessionStorage.removeItem('ah_pending_order_id');
-        sessionStorage.removeItem('ah_checkout_start_time');
+        clearPendingSessionStorage();
         return;
       }
 
-      // If user came back via URL query parameters (?reference=...), the URL searchParams effect handles it.
       const urlRef = searchParams.get('reference') || searchParams.get('trxref');
       if (urlRef) return;
 
-      if (isChecking) return;
-      isChecking = true;
+      if (pollIntervalRef.current) return;
 
-      // Switch modal to verifying state so customer sees active check instead of stuck "redirecting" spinner
       setConfirmationState('verifying');
       setShowConfirmation(true);
-
-      const targetRef = pendingRef;
-      const targetOrderId = pendingOrderId;
       const startedAt = Date.now();
-      const MAX_WAIT_MS = 25000; // 25 seconds timeout
+      const MAX_WAIT_MS = 25000;
 
-      const cleanupAndFinish = (status, orderData, errData) => {
-        if (checkInterval) {
-          clearInterval(checkInterval);
-          checkInterval = null;
+      const checkStatus = async () => {
+        if (isResolvedRef.current || isInlineOpenRef.current) {
+          if (pollIntervalRef.current) {
+            clearInterval(pollIntervalRef.current);
+            pollIntervalRef.current = null;
+          }
+          return;
         }
-        isChecking = false;
 
-        sessionStorage.removeItem('ah_pending_order_ref');
-        sessionStorage.removeItem('ah_pending_order_id');
-        sessionStorage.removeItem('ah_checkout_start_time');
-
-        if (status === 'success') {
-          if (orderData) setConfirmedOrder(orderData);
-          setConfirmationState('success');
-        } else {
-          // Restore cart from backup so user doesn't lose their selected items!
-          try {
-            const backupCartStr = sessionStorage.getItem('ah_backup_cart');
-            if (backupCartStr) {
-              const backupCart = JSON.parse(backupCartStr);
-              if (Array.isArray(backupCart) && backupCart.length > 0) {
-                setCart(backupCart);
-              }
-            }
-          } catch (e) {}
-
-          setConfirmationState('failed');
-          setOrderError(errData || {
-            message: 'Checkout was not completed or confirmation timed out. If you were debited, please wait a few moments before trying again to avoid duplicate charges.'
-          });
-        }
-      };
-
-      const checkPaymentStatus = async () => {
         try {
-          if (targetRef) {
-            const res = await fetch(`/api/payments/verify/${encodeURIComponent(targetRef)}`);
-            const data = await res.json();
-            
-            if (data.success && (data.status === 'success' || data.order)) {
-              cleanupAndFinish('success', data.order, null);
-              return;
-            } else if (data.status === 'abandoned' || data.status === 'failed') {
-              // Paystack explicitly reported that the transaction was not completed / cancelled
-              cleanupAndFinish('failed', null, {
-                message: data.message || data.gateway_response || 'Payment was cancelled or closed on Paystack.',
-                gateway_response: data.gateway_response
-              });
-              return;
+          const res = await fetch(`/api/payments/verify/${encodeURIComponent(pendingRef)}`);
+          const data = await res.json();
+
+          if (isResolvedRef.current) return;
+
+          if (data.success && (data.status === 'success' || data.order)) {
+            isResolvedRef.current = true;
+            if (pollIntervalRef.current) {
+              clearInterval(pollIntervalRef.current);
+              pollIntervalRef.current = null;
             }
-          } else if (targetOrderId) {
-            const res = await fetch(`/api/orders/${targetOrderId}`);
-            if (res.ok) {
-              const data = await res.json();
-              if (data.order?.paymentStatus === 'PAID') {
-                cleanupAndFinish('success', data.order, null);
-                return;
-              }
+            clearPendingSessionStorage();
+            sessionStorage.removeItem('ah_backup_cart');
+            localStorage.removeItem('aora_cart');
+            setCart([]);
+            setConfirmedOrder(data.order || {
+              orderNumber: data.orderNumber || `#AH-${pendingRef.slice(-6).toUpperCase()}`,
+              customerName: data.customerName || user?.firstName || 'Aora Guest',
+              totalAmountKobo: (data.amountNaira || 0) * 100,
+              items: []
+            });
+            setConfirmationState('success');
+            setIsSubmitting(false);
+            return;
+          }
+
+          if (
+            data.status === 'cancelled' ||
+            data.gatewayStatus === 'abandoned' ||
+            data.gatewayStatus === 'failed'
+          ) {
+            isResolvedRef.current = true;
+            if (pollIntervalRef.current) {
+              clearInterval(pollIntervalRef.current);
+              pollIntervalRef.current = null;
             }
+            clearPendingSessionStorage();
+            restoreCartFromBackup();
+            setShowConfirmation(false);
+            setIsSubmitting(false);
+            setOrderError(null);
+            return;
           }
         } catch (err) {
-          console.warn('Refocus payment check error:', err);
+          console.warn('Secondary payment verification check error:', err);
         }
 
-        // Check if 25 seconds elapsed
         if (Date.now() - startedAt >= MAX_WAIT_MS) {
-          cleanupAndFinish('failed', null, {
-            message: 'Checkout was not completed. If you were debited by your bank, please wait a few moments before re-trying to avoid double payments — our system will automatically verify and process your order if funds were captured.'
-          });
+          handleCancelCheckout(pendingOrderId);
         }
       };
 
-      // Perform initial check immediately
-      checkPaymentStatus();
-
-      // Poll every 3 seconds for up to 25 seconds
-      checkInterval = setInterval(checkPaymentStatus, 3000);
+      checkStatus();
+      pollIntervalRef.current = setInterval(checkStatus, 3000);
     };
+
+    // Run on mount if page was reloaded with a pending reference
+    startFallbackPolling();
 
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        handleReturnToPage();
+        startFallbackPolling();
       }
     };
-
-    const onWindowFocus = () => {
-      handleReturnToPage();
-    };
-
-    const onPageShow = (e) => {
-      // Handles mobile browser Back-Forward Cache (bfcache)
-      handleReturnToPage();
-    };
+    const onWindowFocus = () => startFallbackPolling();
+    const onPageShow = () => startFallbackPolling();
 
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('focus', onWindowFocus);
     window.addEventListener('pageshow', onPageShow);
 
     return () => {
-      if (checkInterval) clearInterval(checkInterval);
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+        pollIntervalRef.current = null;
+      }
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('focus', onWindowFocus);
       window.removeEventListener('pageshow', onPageShow);
     };
-  }, [confirmationState, searchParams]);
+  }, [searchParams]);
 
   useEffect(() => {
     if (user) {
@@ -301,37 +337,6 @@ export default function Cafe() {
 
   const removeFromCart = (itemId) => {
     setCart(prev => prev.filter(i => i._id !== itemId));
-  };
-
-  const handleCancelCheckout = () => {
-    const pendingOrderId = sessionStorage.getItem('ah_pending_order_id');
-
-    // 1. Immediately wipe pending checkout keys from sessionStorage so it NEVER pops up again
-    sessionStorage.removeItem('ah_pending_order_ref');
-    sessionStorage.removeItem('ah_pending_order_id');
-    sessionStorage.removeItem('ah_checkout_start_time');
-
-    // 2. Restore cart from backup so user retains their selected items
-    try {
-      const bStr = sessionStorage.getItem('ah_backup_cart');
-      if (bStr) {
-        const bCart = JSON.parse(bStr);
-        if (Array.isArray(bCart) && bCart.length > 0) {
-          setCart(bCart);
-        }
-      }
-    } catch (e) {}
-
-    // 3. Mark the unpaid order as cancelled on the backend
-    if (pendingOrderId) {
-      fetch(`/api/orders/${pendingOrderId}/cancel`, { method: 'POST' }).catch(() => {});
-    }
-
-    // 4. Reset modal states
-    setShowConfirmation(false);
-    setIsSubmitting(false);
-    setConfirmationState('redirecting');
-    setOrderError(null);
   };
 
   const cartTotal = cart.reduce((sum, item) => sum + ((item.priceKobo || 0) * item.quantity), 0);
@@ -369,9 +374,16 @@ export default function Cafe() {
       return;
     }
 
+    isResolvedRef.current = false;
+    isInlineOpenRef.current = false;
+    if (pollIntervalRef.current) {
+      clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = null;
+    }
+
     setIsSubmitting(true);
     setOrderError(null);
-    setConfirmationState('redirecting');
+    setConfirmationState('verifying');
     setConfirmedOrder({
       totalAmountKobo: cartTotal,
       customerName: nameCheck.normalized,
@@ -408,17 +420,38 @@ export default function Cafe() {
       
       const data = await response.json();
       if (data.success) {
-        if (data.authorizationUrl) {
-          sessionStorage.setItem('ah_pending_order_id', data.order?._id || '');
-          sessionStorage.setItem('ah_pending_order_ref', data.order?.paymentReference || '');
+        if (data.accessCode || data.authorizationUrl) {
+          const orderId = data.order?._id || '';
+          const paystackRef = data.reference || data.order?.paymentReference || '';
+
+          sessionStorage.setItem('ah_pending_order_id', orderId);
+          sessionStorage.setItem('ah_pending_order_ref', paystackRef);
           sessionStorage.setItem('ah_checkout_start_time', Date.now().toString());
           sessionStorage.setItem('ah_backup_cart', JSON.stringify(cart));
           localStorage.removeItem('aora_cart');
           setCart([]);
-          // Give smooth visual feedback with "Redirecting to checkout..." before navigating
-          setTimeout(() => {
-            window.location.href = data.authorizationUrl;
-          }, 600);
+
+          setConfirmedOrder(data.order);
+          setConfirmationState('verifying');
+          isInlineOpenRef.current = true;
+
+          openPaystackInline({
+            accessCode: data.accessCode,
+            authorizationUrl: data.authorizationUrl,
+            onSuccess: (trx) => {
+              if (isResolvedRef.current) return;
+              isResolvedRef.current = true;
+              isInlineOpenRef.current = false;
+              if (pollIntervalRef.current) {
+                clearInterval(pollIntervalRef.current);
+                pollIntervalRef.current = null;
+              }
+              verifyCafePayment(trx?.reference || paystackRef, data.order);
+            },
+            onClose: () => {
+              handleCancelCheckout(orderId);
+            }
+          });
           return;
         }
 

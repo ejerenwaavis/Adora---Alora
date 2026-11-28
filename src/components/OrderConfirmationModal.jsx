@@ -10,16 +10,23 @@ export default function OrderConfirmationModal({
   error = null,
   onRetry = null,
   onCancel = null,
-  redirectingText = 'You are being redirected to checkout...'
+  redirectingText = 'You are being redirected to checkout...',
+  mode = 'cafe' // 'cafe' | 'event'
 }) {
   if (!isOpen) return null;
   if (state === 'success' && !order) return null;
 
-  const orderNum = order?.orderNumber 
-    ? (order.orderNumber.startsWith('#') ? order.orderNumber : `#${order.orderNumber}`)
-    : (order?._id ? `#AH-${order._id.slice(-6).toUpperCase()}` : '#AH-ORD');
+  const isEventMode = mode === 'event';
+  const defaultPrefix = isEventMode ? '#EV' : '#AH';
+
+  const orderNum = order?.ticketReference
+    ? (order.ticketReference.startsWith('#') ? order.ticketReference : `#${order.ticketReference}`)
+    : order?.orderNumber 
+      ? (order.orderNumber.startsWith('#') ? order.orderNumber : `#${order.orderNumber}`)
+      : (order?._id ? `${defaultPrefix}-${String(order._id).slice(-6).toUpperCase()}` : `${defaultPrefix}-ORD`);
   const items = order?.items || [];
-  const totalNaira = ((order?.totalAmountKobo || 0) / 100).toLocaleString();
+  const totalKobo = order?.totalAmountKobo ?? order?.amountPaidKobo ?? 0;
+  const totalNaira = (totalKobo / 100).toLocaleString();
 
   const isTransitioning = state === 'redirecting' || state === 'verifying';
   const handleDismiss = () => {
@@ -137,17 +144,17 @@ export default function OrderConfirmationModal({
             fontWeight: 600, 
             marginBottom: '4px' 
           }}>
-            {state === 'redirecting' && 'Aora House Café · Secure Checkout'}
-            {state === 'verifying' && 'Aora House Café · Payment Verification'}
-            {state === 'failed' && 'Aora House Café · Transaction Incomplete'}
-            {state === 'success' && 'Aora House Café · Order Confirmed'}
+            {state === 'redirecting' && (isEventMode ? 'Aora House Events · Secure Checkout' : 'Aora House Café · Secure Checkout')}
+            {state === 'verifying' && (isEventMode ? 'Aora House Events · Payment Verification' : 'Aora House Café · Payment Verification')}
+            {state === 'failed' && (isEventMode ? 'Aora House Events · Transaction Incomplete' : 'Aora House Café · Transaction Incomplete')}
+            {state === 'success' && (isEventMode ? 'Aora House Events · Ticket Confirmed' : 'Aora House Café · Order Confirmed')}
           </div>
 
           <h3 style={{ fontFamily: "'Fraunces', serif", fontSize: '22px', margin: 0, fontWeight: 400, color: '#F7EFE1' }}>
-            {state === 'redirecting' && 'Connecting Checkout'}
-            {state === 'verifying' && 'Confirming Payment'}
+            {state === 'redirecting' && 'Awaiting Payment Confirmation'}
+            {state === 'verifying' && 'Awaiting Payment Confirmation'}
             {state === 'failed' && 'Payment Not Completed'}
-            {state === 'success' && 'Order Received'}
+            {state === 'success' && (isEventMode ? 'Event Ticket Confirmed' : 'Order Received')}
           </h3>
 
           <div style={{ 
@@ -158,13 +165,13 @@ export default function OrderConfirmationModal({
             overflowWrap: 'anywhere'
           }}>
             {state === 'success' && (
-              <>Order Reference: <strong style={{ color: '#F7EFE1', letterSpacing: '0.04em' }}>{orderNum}</strong></>
+              <>{isEventMode ? 'Ticket Reference' : 'Order Reference'}: <strong style={{ color: '#F7EFE1', letterSpacing: '0.04em' }}>{orderNum}</strong></>
             )}
             {state === 'redirecting' && (
               <>Total Amount: <strong style={{ color: '#F7EFE1' }}>₦{totalNaira}</strong></>
             )}
             {state === 'verifying' && (
-              <>Order Reference: <strong style={{ color: '#F7EFE1' }}>{orderNum}</strong></>
+              <>{isEventMode ? 'Ticket Reference' : 'Order Reference'}: <strong style={{ color: '#F7EFE1' }}>{orderNum}</strong></>
             )}
             {state === 'failed' && (
               <>Status: <strong style={{ color: '#F7EFE1' }}>Unconfirmed</strong></>
@@ -239,10 +246,12 @@ export default function OrderConfirmationModal({
                 margin: '0 0 0.5rem',
                 fontWeight: 500
               }}>
-                Verifying Your Payment…
+                Awaiting Payment Confirmation…
               </h4>
               <p style={{ color: 'var(--taupe, #9C8770)', fontSize: '0.9rem', lineHeight: 1.6, margin: '0 auto 1.25rem', maxWidth: '320px' }}>
-                Synchronizing with Paystack and alerting the café kitchen. This will take just a few seconds.
+                {isEventMode
+                  ? 'Synchronizing with Paystack to confirm your event tickets and dispatch your calendar invitation.'
+                  : 'Synchronizing with Paystack and alerting the café kitchen. This will take just a few seconds.'}
               </p>
 
               <div style={{ borderTop: '1px solid rgba(227, 211, 184, 0.6)', paddingTop: '1.25rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
@@ -354,8 +363,12 @@ export default function OrderConfirmationModal({
               }}>
                 <IconClock size={16} color="#2E6B3E" />
                 <div>
-                  <strong>Kitchen Preparation in Progress</strong>
-                  <div style={{ fontSize: '11.5px', opacity: 0.85 }}>Estimated ready time: 15–20 minutes</div>
+                  <strong>{isEventMode ? 'Event Ticket & Calendar Invite Dispatched' : 'Kitchen Preparation in Progress'}</strong>
+                  <div style={{ fontSize: '11.5px', opacity: 0.85 }}>
+                    {isEventMode
+                      ? `Confirmation and .ics calendar pass sent to ${order.customerEmail || 'your email'}`
+                      : 'Estimated ready time: 15–20 minutes'}
+                  </div>
                 </div>
               </div>
 
@@ -375,15 +388,15 @@ export default function OrderConfirmationModal({
                   <strong style={{ color: 'var(--cocoa-deep, #2B2015)' }}>{order.customerName || 'Aora Guest'}</strong>
                 </div>
                 <div>
-                  <span style={{ color: 'var(--taupe, #9C8770)', display: 'block', fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Phone</span>
-                  <strong style={{ color: 'var(--cocoa-deep, #2B2015)' }}>{order.customerPhone || 'On File'}</strong>
+                  <span style={{ color: 'var(--taupe, #9C8770)', display: 'block', fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.06em' }}>{isEventMode ? 'Email' : 'Phone'}</span>
+                  <strong style={{ color: 'var(--cocoa-deep, #2B2015)', wordBreak: 'break-word' }}>{isEventMode ? (order.customerEmail || 'On File') : (order.customerPhone || 'On File')}</strong>
                 </div>
               </div>
 
               {/* Order Summary */}
               <div>
                 <div style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.1em', color: 'var(--taupe, #9C8770)', fontWeight: 600, marginBottom: '10px' }}>
-                  Order Items Summary
+                  {isEventMode ? 'Event Ticket Summary' : 'Order Items Summary'}
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', borderTop: '1px solid rgba(227, 211, 184, 0.6)', paddingTop: '10px' }}>
                   {items.map((item, idx) => (
@@ -402,7 +415,7 @@ export default function OrderConfirmationModal({
               {/* Actions */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '6px' }}>
                 <Link
-                  to="/account"
+                  to={isEventMode ? '/account?tab=bookings' : '/account'}
                   onClick={onClose}
                   style={{
                     background: 'var(--cocoa-deep, #2B2015)',
@@ -417,7 +430,7 @@ export default function OrderConfirmationModal({
                     textDecoration: 'none'
                   }}
                 >
-                  View in Member Account →
+                  {isEventMode ? 'View Ticket in My Bookings →' : 'View in Member Account →'}
                 </Link>
                 <button
                   type="button"

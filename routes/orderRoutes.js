@@ -50,6 +50,7 @@ router.post('/', formLimiter, antiBotShield(), async (req, res) => {
     await newOrder.save();
 
     let authorizationUrl = '';
+    let accessCode = '';
     let paystackRef = '';
 
     const paystackKey = process.env.PAYSTACK_SECRET_KEY;
@@ -81,6 +82,7 @@ router.post('/', formLimiter, antiBotShield(), async (req, res) => {
         const pData = await paystackRes.json();
         if (pData.status && pData.data) {
           authorizationUrl = pData.data.authorization_url;
+          accessCode = pData.data.access_code || '';
           paystackRef = pData.data.reference;
         } else {
           console.error('Paystack initialization failed:', pData.message);
@@ -112,7 +114,9 @@ router.post('/', formLimiter, antiBotShield(), async (req, res) => {
       success: true, 
       order: newOrder,
       message: 'Order placed successfully. Redirect to payment.',
-      authorizationUrl
+      authorizationUrl,
+      accessCode,
+      reference: paystackRef
     });
   } catch (error) {
     console.error('Error creating order:', error);
@@ -120,22 +124,25 @@ router.post('/', formLimiter, antiBotShield(), async (req, res) => {
   }
 });
 
-// Cancel an unpaid pending order (e.g. user abandoned checkout on Paystack)
+// Cancel an unpaid pending order (atomic one-way state machine; PAID records are immutable)
 router.post('/:id/cancel', async (req, res) => {
   try {
-    const order = await Order.findById(req.params.id);
-    if (!order) return res.status(404).json({ success: false, error: 'Order not found' });
+    const updated = await Order.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        paymentStatus: 'PENDING',
+        status: { $nin: ['CANCELLED', 'ACCEPTED', 'PREPARING', 'READY', 'COMPLETED'] }
+      },
+      { $set: { paymentStatus: 'CANCELLED', status: 'CANCELLED' } },
+      { new: true }
+    );
 
-    // Protect completed payments from accidental cancellation
-    if (order.paymentStatus === 'PAID') {
-      return res.status(400).json({ success: false, error: 'Cannot cancel an order that has already been paid.' });
-    }
-
-    order.status = 'CANCELLED';
-    order.paymentStatus = 'FAILED';
-    await order.save();
-
-    res.json({ success: true, message: 'Order marked as cancelled.', order });
+    return res.status(200).json({
+      success: true,
+      cancelled: Boolean(updated),
+      message: updated ? 'Order marked as cancelled.' : 'No-op: order already resolved.',
+      order: updated
+    });
   } catch (error) {
     console.error('Error cancelling order:', error);
     res.status(500).json({ success: false, error: 'Failed to cancel order' });

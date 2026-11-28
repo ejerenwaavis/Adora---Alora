@@ -48,7 +48,7 @@ async function fulfillPayment(data, app) {
       const wasAlreadyPaid = order.paymentStatus === 'PAID';
       order.paymentStatus = 'PAID';
       order.paymentReference = reference;
-      if (order.status === 'PENDING') {
+      if (order.status === 'PENDING' || order.status === 'CANCELLED') {
         order.status = 'ACCEPTED';
       }
       await order.save();
@@ -242,51 +242,79 @@ async function fulfillPayment(data, app) {
   // ── 5. EVENT TICKET ────────────────────────────────────────────────────────
   if (paymentType === 'event_ticket' || metadata.eventId || reference.startsWith('AH-EVENT-')) {
     const eventId = metadata.eventId;
+    const bookingId = metadata.bookingId;
     let eventBooking = await EventBooking.findOne({ paymentReference: reference });
+    if (!eventBooking && bookingId) {
+      eventBooking = await EventBooking.findById(bookingId);
+    }
 
-    if (!eventBooking && eventId) {
-      const event = await EventRecord.findById(eventId);
-      if (event) {
-        const qty = parseInt(metadata.ticketQuantity || '1', 10);
-        eventBooking = new EventBooking({
-          event: event._id,
-          user: metadata.userId || undefined,
-          customerName: metadata.customerName || data.customer?.first_name || 'Guest',
-          customerEmail: metadata.customerEmail || data.customer?.email || 'guest@aorahouse.com',
-          customerPhone: metadata.customerPhone || data.customer?.phone || '',
-          ticketQuantity: qty,
-          amountPaidKobo: amountKobo,
-          paymentReference: reference,
-          paymentStatus: 'PAID',
-          status: 'confirmed'
-        });
-        await eventBooking.save();
+    const wasAlreadyPaid = Boolean(eventBooking && eventBooking.paymentStatus === 'PAID');
+    const event = await EventRecord.findById(eventBooking?.event || eventId);
 
-        event.ticketsSold = (event.ticketsSold || 0) + qty;
-        if (event.capacity && event.ticketsSold >= event.capacity) {
-          event.status = 'sold_out';
-        }
-        await event.save();
-
-        sendEventTicketConfirmation({
-          user: { email: eventBooking.customerEmail, firstName: eventBooking.customerName },
-          event,
-          booking: eventBooking
-        }).catch(e => console.warn('[Event Ticket Mailer]:', e.message));
-      }
-    } else if (eventBooking) {
+    if (!eventBooking && event) {
+      const qty = parseInt(metadata.ticketQuantity || '1', 10);
+      eventBooking = new EventBooking({
+        event: event._id,
+        user: metadata.userId || undefined,
+        customerName: metadata.customerName || data.customer?.first_name || 'Guest',
+        customerEmail: metadata.customerEmail || data.customer?.email || 'guest@aorahouse.com',
+        customerPhone: metadata.customerPhone || data.customer?.phone || '',
+        ticketQuantity: qty,
+        amountPaidKobo: amountKobo,
+        paymentReference: reference,
+        paymentStatus: 'PAID',
+        status: 'confirmed'
+      });
+      await eventBooking.save();
+    } else if (eventBooking && !wasAlreadyPaid) {
       eventBooking.paymentStatus = 'PAID';
       eventBooking.status = 'confirmed';
+      eventBooking.paymentReference = reference;
+      if (amountKobo) eventBooking.amountPaidKobo = amountKobo;
       await eventBooking.save();
     }
+
+    if (!wasAlreadyPaid && event && eventBooking) {
+      const qty = eventBooking.ticketQuantity || parseInt(metadata.ticketQuantity || '1', 10);
+      event.ticketsSold = (event.ticketsSold || 0) + qty;
+      if (event.capacity && event.ticketsSold >= event.capacity) {
+        event.status = 'sold_out';
+      }
+      await event.save();
+
+      sendEventTicketConfirmation({
+        user: { email: eventBooking.customerEmail, firstName: eventBooking.customerName },
+        event,
+        booking: eventBooking
+      }).catch(e => console.warn('[Event Ticket Mailer]:', e.message));
+    }
+
+    const ticketReference = eventBooking
+      ? `#EV-${eventBooking._id.toString().slice(-6).toUpperCase()}`
+      : `#EV-${reference.slice(-6).toUpperCase()}`;
 
     return {
       paymentType: 'event_ticket',
       title: 'Event Tickets Confirmed',
       message: 'Your ticket has been confirmed. A calendar invite has been sent to your email.',
       reference,
-      amountNaira: amountKobo / 100,
-      redirectUrl: '/events?ticketSuccess=true'
+      ticketReference,
+      amountNaira: ((eventBooking?.amountPaidKobo || amountKobo) / 100),
+      bookingId: eventBooking?._id,
+      booking: eventBooking,
+      event: event ? {
+        _id: event._id,
+        title: event.title,
+        slug: event.slug,
+        startDate: event.startDate,
+        endDate: event.endDate,
+        space: event.space
+      } : null,
+      customerName: eventBooking?.customerName,
+      customerEmail: eventBooking?.customerEmail,
+      customerPhone: eventBooking?.customerPhone,
+      ticketQuantity: eventBooking?.ticketQuantity || 1,
+      redirectUrl: '/account?tab=bookings'
     };
   }
 
@@ -315,17 +343,83 @@ router.get('/verify/:reference', async (req, res) => {
       const fulfillment = await fulfillPayment(data, req.app);
       return res.json({
         success: true,
+        verified: true,
         status: 'success',
+        gatewayStatus: 'success',
         ...fulfillment
       });
     }
 
-    // If status is not success (abandoned, failed, etc.)
+    const gatewayStatus = data?.status || 'failed';
+    const meta = data?.metadata || {};
+
+    if (gatewayStatus === 'abandoned' || gatewayStatus === 'failed') {
+      await Promise.all([
+        Order.findOneAndUpdate(
+          {
+            $or: [
+              { paymentReference: reference },
+              ...(meta.orderId ? [{ _id: meta.orderId }] : [])
+            ],
+            paymentStatus: 'PENDING',
+            status: { $nin: ['CANCELLED', 'ACCEPTED', 'PREPARING', 'READY', 'COMPLETED'] }
+          },
+          { $set: { paymentStatus: 'CANCELLED', status: 'CANCELLED' } }
+        ),
+        EventBooking.findOneAndUpdate(
+          {
+            $or: [
+              { paymentReference: reference },
+              ...(meta.bookingId ? [{ _id: meta.bookingId }] : [])
+            ],
+            paymentStatus: 'PENDING',
+            status: { $nin: ['cancelled', 'confirmed', 'refunded'] }
+          },
+          { $set: { paymentStatus: 'CANCELLED', status: 'cancelled' } }
+        )
+      ]);
+
+      const errorMessage = paystack.formatGatewayError(data);
+      return res.status(200).json({
+        success: false,
+        verified: false,
+        status: 'cancelled',
+        gatewayStatus,
+        gateway_response: data?.gateway_response || 'Declined',
+        message: errorMessage,
+        reference
+      });
+    }
+
+    // Check if local record was already cancelled by Paystack Inline onClose
+    const [existingOrder, existingEventBooking] = await Promise.all([
+      Order.findOne({ paymentReference: reference }).select('status paymentStatus').lean(),
+      EventBooking.findOne({ paymentReference: reference }).select('status paymentStatus').lean()
+    ]);
+
+    if (
+      (existingOrder && (existingOrder.paymentStatus === 'CANCELLED' || existingOrder.status === 'CANCELLED')) ||
+      (existingEventBooking && (existingEventBooking.paymentStatus === 'CANCELLED' || existingEventBooking.status === 'cancelled'))
+    ) {
+      return res.status(200).json({
+        success: false,
+        verified: false,
+        status: 'cancelled',
+        gatewayStatus,
+        gateway_response: data?.gateway_response || 'Cancelled by customer',
+        message: 'Transaction cancelled by customer.',
+        reference
+      });
+    }
+
+    // If status is ongoing / pending
     const errorMessage = paystack.formatGatewayError(data);
     return res.status(200).json({
       success: false,
-      status: data?.status || 'failed',
-      gateway_response: data?.gateway_response || 'Declined',
+      verified: false,
+      status: gatewayStatus,
+      gatewayStatus,
+      gateway_response: data?.gateway_response || 'Pending',
       message: errorMessage,
       reference
     });

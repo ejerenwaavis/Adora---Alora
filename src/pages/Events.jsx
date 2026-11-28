@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import React, { useState, useEffect, useRef } from 'react';
+import { useParams, useNavigate, Link, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import styles from './Events.module.css';
 import PageHeader from '../components/ui/PageHeader';
 import EventCheckoutModal from '../components/EventCheckoutModal';
+import OrderConfirmationModal from '../components/OrderConfirmationModal';
 
 const GRADIENTS = [
   'linear-gradient(180deg, #EAE0CD 0%, transparent 100%)',
@@ -21,10 +22,142 @@ const PAST_EVENTS = [
 export default function Events({ detail }) {
   const { slug } = useParams();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [activeFilter, setActiveFilter] = useState('all');
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+
+  // Fallback secondary verification modal state (for page reload / redirect return)
+  const [showFallbackModal, setShowFallbackModal] = useState(false);
+  const [fallbackState, setFallbackState] = useState('verifying');
+  const [fallbackTicket, setFallbackTicket] = useState(null);
+  const isResolvedRef = useRef(false);
+  const pollIntervalRef = useRef(null);
+
+  const clearPendingEventStorage = () => {
+    sessionStorage.removeItem('ah_pending_event_ref');
+    sessionStorage.removeItem('ah_pending_event_booking_id');
+    sessionStorage.removeItem('ah_event_checkout_start_time');
+  };
+
+  const handleCancelFallbackEvent = () => {
+    if (isResolvedRef.current) return;
+    isResolvedRef.current = true;
+    if (pollIntervalRef.current) {
+      clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = null;
+    }
+    const pendingBookingId = sessionStorage.getItem('ah_pending_event_booking_id');
+    clearPendingEventStorage();
+    setShowFallbackModal(false);
+    if (pendingBookingId) {
+      fetch(`/api/events/bookings/${pendingBookingId}/cancel`, { method: 'POST' }).catch(() => {});
+    }
+  };
+
+  useEffect(() => {
+    if (isCheckoutOpen) return;
+
+    const urlRef = searchParams.get('reference') || searchParams.get('trxref');
+    const pendingRef = urlRef || sessionStorage.getItem('ah_pending_event_ref');
+    const startTimeStr = sessionStorage.getItem('ah_event_checkout_start_time');
+    const startTime = startTimeStr ? parseInt(startTimeStr, 10) : 0;
+
+    if (!pendingRef || isResolvedRef.current) return;
+    if (!urlRef && startTime && (Date.now() - startTime) > 3 * 60 * 1000) {
+      clearPendingEventStorage();
+      return;
+    }
+
+    let backupSnap = null;
+    try {
+      const bStr = sessionStorage.getItem('ah_backup_event_cart');
+      if (bStr) backupSnap = JSON.parse(bStr);
+    } catch (_) {}
+
+    setFallbackTicket({
+      ticketReference: `#EV-${pendingRef.slice(-6).toUpperCase()}`,
+      customerName: backupSnap?.customerName || 'Aora Guest',
+      customerEmail: backupSnap?.customerEmail || '',
+      totalAmountKobo: (backupSnap?.priceKobo || 0) * (backupSnap?.ticketQuantity || 1),
+      items: backupSnap ? [{
+        name: backupSnap.eventTitle || 'Aora House Event',
+        quantity: backupSnap.ticketQuantity || 1,
+        priceKobo: backupSnap.priceKobo || 0
+      }] : []
+    });
+    setFallbackState('verifying');
+    setShowFallbackModal(true);
+
+    const startedAt = Date.now();
+    const MAX_WAIT_MS = 25000;
+
+    const checkStatus = async () => {
+      if (isResolvedRef.current) return;
+      try {
+        const res = await fetch(`/api/payments/verify/${encodeURIComponent(pendingRef)}`);
+        const data = await res.json();
+        if (isResolvedRef.current) return;
+
+        if (data.success && data.status === 'success') {
+          isResolvedRef.current = true;
+          if (pollIntervalRef.current) {
+            clearInterval(pollIntervalRef.current);
+            pollIntervalRef.current = null;
+          }
+          clearPendingEventStorage();
+          sessionStorage.removeItem('ah_backup_event_cart');
+          const bObj = data.booking || {};
+          const tRef = data.ticketReference || (bObj._id ? `#EV-${String(bObj._id).slice(-6).toUpperCase()}` : `#EV-${pendingRef.slice(-6).toUpperCase()}`);
+          setFallbackTicket({
+            _id: bObj._id || data.bookingId,
+            ticketReference: tRef,
+            orderNumber: tRef,
+            customerName: bObj.customerName || data.customerName || backupSnap?.customerName || 'Aora Guest',
+            customerEmail: bObj.customerEmail || data.customerEmail || backupSnap?.customerEmail || '',
+            totalAmountKobo: bObj.amountPaidKobo ?? (data.amountNaira ? data.amountNaira * 100 : 0),
+            items: [{
+              name: data.event?.title || backupSnap?.eventTitle || 'Aora House Event Ticket',
+              quantity: bObj.ticketQuantity || data.ticketQuantity || backupSnap?.ticketQuantity || 1,
+              priceKobo: (bObj.amountPaidKobo || (data.amountNaira || 0) * 100) / (bObj.ticketQuantity || data.ticketQuantity || 1)
+            }]
+          });
+          setFallbackState('success');
+          if (urlRef) setSearchParams({}, { replace: true });
+          return;
+        }
+
+        if (data.status === 'cancelled' || data.gatewayStatus === 'abandoned' || data.gatewayStatus === 'failed') {
+          isResolvedRef.current = true;
+          if (pollIntervalRef.current) {
+            clearInterval(pollIntervalRef.current);
+            pollIntervalRef.current = null;
+          }
+          clearPendingEventStorage();
+          setShowFallbackModal(false);
+          if (urlRef) setSearchParams({}, { replace: true });
+          return;
+        }
+      } catch (err) {
+        console.warn('Events fallback verify error:', err);
+      }
+
+      if (Date.now() - startedAt >= MAX_WAIT_MS) {
+        handleCancelFallbackEvent();
+      }
+    };
+
+    checkStatus();
+    pollIntervalRef.current = setInterval(checkStatus, 3000);
+
+    return () => {
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+        pollIntervalRef.current = null;
+      }
+    };
+  }, [isCheckoutOpen, searchParams, setSearchParams]);
 
   useEffect(() => {
     const fetchEvents = async () => {
@@ -166,6 +299,14 @@ export default function Events({ detail }) {
             }} 
           />
         )}
+        <OrderConfirmationModal
+          isOpen={showFallbackModal}
+          mode="event"
+          state={fallbackState}
+          order={fallbackTicket}
+          onCancel={handleCancelFallbackEvent}
+          onClose={() => setShowFallbackModal(false)}
+        />
       </div>
     );
   }
@@ -323,6 +464,15 @@ export default function Events({ detail }) {
           <Link to="/venue-hire" className={styles.ctaBtn}>Enquire About Venue Hire</Link>
         </div>
       </section>
+
+      <OrderConfirmationModal
+        isOpen={showFallbackModal}
+        mode="event"
+        state={fallbackState}
+        order={fallbackTicket}
+        onCancel={handleCancelFallbackEvent}
+        onClose={() => setShowFallbackModal(false)}
+      />
     </div>
   );
 }

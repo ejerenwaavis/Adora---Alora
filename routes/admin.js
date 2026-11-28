@@ -10,7 +10,10 @@ const VenueEnquiry = require('../models/VenueEnquiry');
 const ActivityLog = require('../models/ActivityLog');
 const Order = require('../models/Order');
 const ClassSession = require('../models/ClassSession');
+const NameChangeRequest = require('../models/NameChangeRequest');
 const logActivity = require('../utils/activityLogger');
+const fs = require('fs');
+const path = require('path');
 
 // All admin routes require admin role
 router.use(requireAuth);
@@ -702,6 +705,171 @@ router.get('/waitlist-export', async (req, res) => {
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', `attachment; filename="aora-house-waitlist-${new Date().toISOString().split('T')[0]}.csv"`);
     res.status(200).send(csvContent);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ── NAME CHANGE REQUEST GOVERNANCE (ID UPLOAD + SUPER ADMIN APPROVAL) ────────
+
+// List name change requests (defaults to pending first)
+router.get('/name-change-requests', async (req, res) => {
+  try {
+    const statusFilter = req.query.status;
+    const query = statusFilter && ['pending', 'approved', 'rejected'].includes(statusFilter)
+      ? { status: statusFilter }
+      : {};
+
+    const [allRequests, pendingCount] = await Promise.all([
+      NameChangeRequest.find(query)
+        .populate('userId', 'firstName lastName email phone avatar role')
+        .populate('reviewedBy', 'firstName lastName email')
+        .sort({ createdAt: -1 })
+        .lean(),
+      NameChangeRequest.countDocuments({ status: 'pending' })
+    ]);
+
+    // Default sort: 'pending' first, then newest first
+    const statusPriority = { pending: 0, approved: 1, rejected: 2 };
+    const requests = allRequests
+      .map(({ documentPath, ...rest }) => ({
+        ...rest,
+        hasDocument: Boolean(documentPath)
+      }))
+      .sort((a, b) => {
+        const pa = statusPriority[a.status] ?? 3;
+        const pb = statusPriority[b.status] ?? 3;
+        if (pa !== pb) return pa - pb;
+        return new Date(b.createdAt) - new Date(a.createdAt);
+      });
+
+    res.json({
+      requests,
+      pendingCount
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Stream uploaded Government ID document securely to authenticated admin
+router.get('/name-change-requests/:id/document', async (req, res) => {
+  try {
+    const requestDoc = await NameChangeRequest.findById(req.params.id);
+    if (!requestDoc || !requestDoc.documentPath) {
+      return res.status(404).json({ error: 'Name change request or ID document not found.' });
+    }
+
+    const resolvedPath = path.resolve(requestDoc.documentPath);
+    const allowedDir = path.resolve(path.join(__dirname, '..', 'private_uploads', 'id_documents'));
+    if (!resolvedPath.startsWith(allowedDir)) {
+      return res.status(403).json({ error: 'Access to requested file path is forbidden.' });
+    }
+
+    if (!fs.existsSync(resolvedPath)) {
+      return res.status(404).json({ error: 'ID document file is missing from server storage.' });
+    }
+
+    const safeFilename = (requestDoc.documentOriginalName || path.basename(resolvedPath)).replace(/[^a-zA-Z0-9._-]/g, '_');
+    res.setHeader('Content-Type', requestDoc.documentMimeType || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `inline; filename="${safeFilename}"`);
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    return res.sendFile(resolvedPath);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Approve name change request
+router.post('/name-change-requests/:id/approve', async (req, res) => {
+  try {
+    const requestDoc = await NameChangeRequest.findById(req.params.id);
+    if (!requestDoc) {
+      return res.status(404).json({ error: 'Name change request not found.' });
+    }
+    if (requestDoc.status !== 'pending') {
+      return res.status(400).json({ error: `This request has already been ${requestDoc.status}.` });
+    }
+
+    const updatedUser = await User.findByIdAndUpdate(
+      requestDoc.userId,
+      {
+        firstName: requestDoc.requestedFirstName,
+        lastName: requestDoc.requestedLastName
+      },
+      { new: true, runValidators: true }
+    );
+    if (!updatedUser) {
+      return res.status(404).json({ error: 'Associated member account no longer exists.' });
+    }
+
+    requestDoc.status = 'approved';
+    requestDoc.reviewedBy = req.user._id;
+    requestDoc.reviewedAt = new Date();
+    requestDoc.reviewNote = typeof req.body.reviewNote === 'string' ? req.body.reviewNote.trim() : '';
+    await requestDoc.save();
+
+    await logActivity({
+      req,
+      action: 'name_change_approved',
+      category: 'USERS',
+      itemAffected: `${requestDoc.currentFirstName} ${requestDoc.currentLastName} → ${requestDoc.requestedFirstName} ${requestDoc.requestedLastName}`,
+      entityModel: 'NameChangeRequest',
+      entityId: requestDoc._id,
+      details: `Approved legal name change for ${updatedUser.email}: "${requestDoc.currentFirstName} ${requestDoc.currentLastName}" → "${requestDoc.requestedFirstName} ${requestDoc.requestedLastName}"`
+    });
+
+    const populated = await NameChangeRequest.findById(requestDoc._id)
+      .populate('userId', 'firstName lastName email phone avatar role')
+      .populate('reviewedBy', 'firstName lastName email')
+      .select('-documentPath');
+
+    res.json({
+      message: `Approved name change to ${updatedUser.firstName} ${updatedUser.lastName}.`,
+      request: populated,
+      user: updatedUser
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Reject name change request
+router.post('/name-change-requests/:id/reject', async (req, res) => {
+  try {
+    const requestDoc = await NameChangeRequest.findById(req.params.id).populate('userId', 'email firstName lastName');
+    if (!requestDoc) {
+      return res.status(404).json({ error: 'Name change request not found.' });
+    }
+    if (requestDoc.status !== 'pending') {
+      return res.status(400).json({ error: `This request has already been ${requestDoc.status}.` });
+    }
+
+    requestDoc.status = 'rejected';
+    requestDoc.reviewedBy = req.user._id;
+    requestDoc.reviewedAt = new Date();
+    requestDoc.reviewNote = typeof req.body.reviewNote === 'string' ? req.body.reviewNote.trim() : '';
+    await requestDoc.save();
+
+    await logActivity({
+      req,
+      action: 'name_change_rejected',
+      category: 'USERS',
+      itemAffected: `${requestDoc.currentFirstName} ${requestDoc.currentLastName} (Requested: ${requestDoc.requestedFirstName} ${requestDoc.requestedLastName})`,
+      entityModel: 'NameChangeRequest',
+      entityId: requestDoc._id,
+      details: `Rejected legal name change request for ${requestDoc.userId?.email || requestDoc.userId}${requestDoc.reviewNote ? ` — Note: ${requestDoc.reviewNote}` : ''}`
+    });
+
+    const populated = await NameChangeRequest.findById(requestDoc._id)
+      .populate('userId', 'firstName lastName email phone avatar role')
+      .populate('reviewedBy', 'firstName lastName email')
+      .select('-documentPath');
+
+    res.json({
+      message: 'Name change request rejected.',
+      request: populated
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

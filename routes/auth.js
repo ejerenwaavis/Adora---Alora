@@ -327,7 +327,8 @@ router.put('/me', requireAuth, upload.single('avatar'), async (req, res, next) =
     }
 
     const allowedUpdates = [
-      'firstName', 'lastName', 'phone', 
+      ...(req.user.role === 'admin' ? ['firstName', 'lastName'] : []),
+      'phone', 
       'emergencyContactName', 'emergencyContactPhone', 'emergencyContactRelation', 
       'medicalNotes',
       'emailMarketing', 'emailTransactional', 'smsReminders'

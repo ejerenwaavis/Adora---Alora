@@ -8,7 +8,42 @@ const EventBooking = require('../models/EventBooking');
 const Order = require('../models/Order');
 const FashionOrder = require('../models/FashionOrder');
 const CreditGrant = require('../models/CreditGrant');
+const NameChangeRequest = require('../models/NameChangeRequest');
 const logActivity = require('../utils/activityLogger');
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+
+const ID_UPLOAD_DIR = path.join(__dirname, '..', 'private_uploads', 'id_documents');
+fs.mkdirSync(ID_UPLOAD_DIR, { recursive: true });
+
+const idDocumentStorage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    fs.mkdirSync(ID_UPLOAD_DIR, { recursive: true });
+    cb(null, ID_UPLOAD_DIR);
+  },
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const safeUserId = req.user?._id ? String(req.user._id) : 'user';
+    const rand = crypto.randomBytes(6).toString('hex');
+    cb(null, `id-${safeUserId}-${Date.now()}-${rand}${ext}`);
+  }
+});
+
+const uploadIdDocument = multer({
+  storage: idDocumentStorage,
+  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB max
+  fileFilter: (req, file, cb) => {
+    const allowedExts = new Set(['.jpg', '.jpeg', '.png', '.pdf']);
+    const allowedMimes = new Set(['image/jpeg', 'image/jpg', 'image/png', 'application/pdf']);
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (allowedExts.has(ext) && allowedMimes.has(file.mimetype)) {
+      return cb(null, true);
+    }
+    cb(new Error('Invalid file format. Only .jpg, .jpeg, .png, and .pdf files (max 5MB) are accepted.'));
+  }
+});
 
 // All user routes require authentication
 router.use(requireAuth);
@@ -23,8 +58,8 @@ router.get('/profile', async (req, res) => {
   }
 });
 
-// ── PATCH /api/user/profile ──────────────────────────────────────────────────
-router.patch('/profile', async (req, res) => {
+// ── PATCH & PUT /api/user/profile ────────────────────────────────────────────
+const updateProfileHandler = async (req, res) => {
   try {
     const { validatePhone } = require('../utils/validation');
     if (req.body.phone && String(req.body.phone).trim() !== '') {
@@ -39,7 +74,8 @@ router.patch('/profile', async (req, res) => {
     }
 
     const allowed = [
-      'firstName', 'lastName', 'phone', 'avatar', 'dateOfBirth',
+      ...(req.user.role === 'admin' ? ['firstName', 'lastName'] : []),
+      'phone', 'avatar', 'dateOfBirth',
       'emergencyContactName', 'emergencyContactPhone', 'emergencyContactRelation', 'medicalNotes'
     ];
     const updates = {};
@@ -61,6 +97,114 @@ router.patch('/profile', async (req, res) => {
     });
     res.json({ message: 'Profile updated successfully', user });
   } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+};
+
+router.patch('/profile', updateProfileHandler);
+router.put('/profile', updateProfileHandler);
+
+// ── GET /api/user/name-change-request/latest ─────────────────────────────────
+router.get('/name-change-request/latest', async (req, res) => {
+  try {
+    const latest = await NameChangeRequest.findOne({ userId: req.user._id })
+      .sort({ createdAt: -1 })
+      .select('-documentPath');
+    res.json({ request: latest || null });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ── POST /api/user/name-change-request ───────────────────────────────────────
+router.post('/name-change-request', (req, res, next) => {
+  uploadIdDocument.single('document')(req, res, (err) => {
+    if (err) {
+      const msg = err.code === 'LIMIT_FILE_SIZE'
+        ? 'Uploaded Government ID exceeds the 5MB size limit.'
+        : err.message || 'Failed to upload Government ID document.';
+      return res.status(400).json({ error: msg });
+    }
+    next();
+  });
+}, async (req, res) => {
+  const cleanupUploadedFile = () => {
+    if (req.file && req.file.path && fs.existsSync(req.file.path)) {
+      try { fs.unlinkSync(req.file.path); } catch (_) {}
+    }
+  };
+
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: 'A valid Government ID document (.jpg, .png, or .pdf, max 5MB) is required.' });
+    }
+
+    const { validateName } = require('../utils/validation');
+    const firstCheck = validateName(req.body.requestedFirstName, 'Requested first name');
+    if (!firstCheck.valid) {
+      cleanupUploadedFile();
+      return res.status(400).json({ error: firstCheck.error });
+    }
+
+    const lastCheck = validateName(req.body.requestedLastName, 'Requested last name');
+    if (!lastCheck.valid) {
+      cleanupUploadedFile();
+      return res.status(400).json({ error: lastCheck.error });
+    }
+
+    const existingPending = await NameChangeRequest.findOne({
+      userId: req.user._id,
+      status: 'pending'
+    });
+    if (existingPending) {
+      cleanupUploadedFile();
+      return res.status(400).json({ error: 'You already have a pending name change request awaiting review.' });
+    }
+
+    const currentFirst = (req.user.firstName || '').trim();
+    const currentLast = (req.user.lastName || '').trim();
+    if (
+      firstCheck.normalized.toLowerCase() === currentFirst.toLowerCase() &&
+      lastCheck.normalized.toLowerCase() === currentLast.toLowerCase()
+    ) {
+      cleanupUploadedFile();
+      return res.status(400).json({ error: 'Requested name is identical to your current legal name on file.' });
+    }
+
+    const reason = typeof req.body.reason === 'string' ? req.body.reason.trim().slice(0, 500) : '';
+
+    const requestDoc = await NameChangeRequest.create({
+      userId: req.user._id,
+      currentFirstName: currentFirst || 'Member',
+      currentLastName: currentLast || 'Account',
+      requestedFirstName: firstCheck.normalized,
+      requestedLastName: lastCheck.normalized,
+      reason,
+      documentPath: req.file.path,
+      documentMimeType: req.file.mimetype,
+      documentOriginalName: req.file.originalname || path.basename(req.file.path),
+      status: 'pending'
+    });
+
+    await logActivity({
+      req,
+      action: 'name_change_requested',
+      category: 'USERS',
+      itemAffected: `${currentFirst} ${currentLast} → ${firstCheck.normalized} ${lastCheck.normalized}`,
+      entityModel: 'NameChangeRequest',
+      entityId: requestDoc._id,
+      details: `Member ${req.user.email} requested legal name change from "${currentFirst} ${currentLast}" to "${firstCheck.normalized} ${lastCheck.normalized}"`
+    });
+
+    const safeResponse = requestDoc.toObject();
+    delete safeResponse.documentPath;
+
+    res.status(201).json({
+      message: 'Name change request submitted. A Super Administrator will review your ID document shortly.',
+      request: safeResponse
+    });
+  } catch (err) {
+    cleanupUploadedFile();
     res.status(500).json({ error: err.message });
   }
 });
