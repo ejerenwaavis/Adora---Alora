@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
 import { useOutletContext } from 'react-router-dom';
 import ClerkSearch from './ClerkSearch';
 
@@ -12,6 +13,7 @@ export default function CafeManagement() {
   const [updatingId, setUpdatingId] = useState(null);
   const { setWalkinOpen } = useOutletContext();
   const { authFetch } = useAuth();
+  const { toast } = useToast();
 
   useEffect(() => {
     fetchData();
@@ -51,12 +53,13 @@ export default function CafeManagement() {
       if (res.ok) {
         const data = await res.json();
         setOrders(prev => prev.map(o => o._id === orderId ? data.order : o));
+        toast.success(`Order status updated to ${newStatus}`);
       } else {
         const err = await res.json();
-        alert(err.error || 'Failed to update order status');
+        toast.error(err.error || 'Failed to update order status');
       }
     } catch (err) {
-      alert(err.message || 'Error updating order status');
+      toast.error(err.message || 'Error updating order status');
     } finally {
       setUpdatingId(null);
     }
@@ -64,14 +67,19 @@ export default function CafeManagement() {
 
   const handleReservationStatusChange = async (reservationId, status) => {
     try {
-      await authFetch('/api/clerk/cafe/status', {
+      const res = await authFetch('/api/clerk/cafe/status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reservationId, status })
       });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || 'Failed to update reservation status');
+      }
       setReservations(prev => prev.map(r => r._id === reservationId ? { ...r, status } : r));
+      toast.success(`Reservation marked as ${status}`);
     } catch (err) {
-      alert(err.message || 'Error updating reservation status');
+      toast.error(err.message || 'Error updating reservation status');
     }
   };
 

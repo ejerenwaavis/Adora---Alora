@@ -1,4 +1,4 @@
-﻿const mongoose = require('mongoose');
+const mongoose = require('mongoose');
 
 const waiverVersionSchema = new mongoose.Schema({
   version:     { type: String, required: true, unique: true, trim: true }, // e.g. "2026-09"

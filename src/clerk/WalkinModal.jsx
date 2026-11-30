@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
 
 export default function WalkinModal({ isOpen, onClose }) {
   const [type, setType] = useState('class'); // 'class', 'event', 'cafe'
@@ -14,6 +15,7 @@ export default function WalkinModal({ isOpen, onClose }) {
   const [selectedItem, setSelectedItem] = useState('');
 
   const { authFetch } = useAuth();
+  const { toast } = useToast();
 
   useEffect(() => {
     if (!isOpen) return;
@@ -82,7 +84,9 @@ export default function WalkinModal({ isOpen, onClose }) {
         throw new Error(errorData.error || 'Check-in failed');
       }
 
-      setSuccess(`Successfully checked in ${name} for ${type}.`);
+      const msg = `Successfully checked in ${name} for ${type}.`;
+      setSuccess(msg);
+      toast.success(msg);
       setName('');
       setEmail('');
       
@@ -93,6 +97,7 @@ export default function WalkinModal({ isOpen, onClose }) {
 
     } catch (err) {
       console.error('Walk-in error:', err);
+      toast.error(err.message || 'Walk-in registration failed.');
     } finally {
       setLoading(false);
     }

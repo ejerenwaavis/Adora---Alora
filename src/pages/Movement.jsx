@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, Fragment } from 'react';
+import React, { useState, useEffect, Fragment } from 'react';
 import BookingModal from '../components/BookingModal';
 import PageHeader from '../components/ui/PageHeader';
 import styles from './Movement.module.css';

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
 import { useOutletContext } from 'react-router-dom';
 import ClerkSearch from './ClerkSearch';
 
@@ -11,6 +12,7 @@ export default function ClassManagement() {
   
   const { setWalkinOpen } = useOutletContext();
   const { authFetch } = useAuth();
+  const { toast } = useToast();
 
   // Walk-in state
   const [activeTab, setActiveTab] = useState('roster'); // 'roster', 'walkins', 'waitlist'
@@ -50,14 +52,19 @@ export default function ClassManagement() {
 
   const handleCheckIn = async (bookingId) => {
     try {
-      await authFetch('/api/clerk/classes/checkin', {
+      const res = await authFetch('/api/clerk/classes/checkin', {
         method: 'POST',
         body: JSON.stringify({ bookingId })
       });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || 'Error checking in');
+      }
       // Update local state
       setRoster(roster.map(b => b._id === bookingId ? { ...b, checkedInAt: new Date().toISOString() } : b));
+      toast.success('Attendee checked in successfully.');
     } catch (err) {
-      alert(err.message || 'Error checking in');
+      toast.error(err.message || 'Error checking in');
     }
   };
 

@@ -1,10 +1,14 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
 import styles from './AccountLayout.module.css';
 import { validateName, validatePhone, hasSignedWaiver } from '../../utils/validation';
 
 export default function ProfileSettings() {
   const { user, authFetch, refreshUser, updateUser } = useAuth();
+  const { toast } = useToast();
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [nameFieldErrors, setNameFieldErrors] = useState({});
 
   const [formData, setFormData] = useState({
     phone: user.phone || '',
@@ -63,13 +67,21 @@ export default function ProfileSettings() {
     setNameChangeError('');
 
     const firstCheck = validateName(nameChangeForm.requestedFirstName, 'Requested first name');
+    const lastCheck = validateName(nameChangeForm.requestedLastName, 'Requested last name');
+    const nextNameErrors = {
+      ...(firstCheck.valid ? {} : { requestedFirstName: firstCheck.error }),
+      ...(lastCheck.valid ? {} : { requestedLastName: lastCheck.error })
+    };
+    setNameFieldErrors(nextNameErrors);
+
     if (!firstCheck.valid) {
       setNameChangeError(firstCheck.error);
+      toast.error(firstCheck.error);
       return;
     }
-    const lastCheck = validateName(nameChangeForm.requestedLastName, 'Requested last name');
     if (!lastCheck.valid) {
       setNameChangeError(lastCheck.error);
+      toast.error(lastCheck.error);
       return;
     }
 
@@ -77,23 +89,34 @@ export default function ProfileSettings() {
       firstCheck.normalized.toLowerCase() === (user.firstName || '').trim().toLowerCase() &&
       lastCheck.normalized.toLowerCase() === (user.lastName || '').trim().toLowerCase()
     ) {
-      setNameChangeError('Requested name matches your current legal name on file.');
+      const msg = 'Requested name matches your current legal name on file.';
+      setNameChangeError(msg);
+      toast.error(msg);
       return;
     }
 
     if (!idDocumentFile) {
-      setNameChangeError('Please upload a valid Government ID (.jpg, .jpeg, .png, or .pdf, max 5MB).');
+      const msg = 'Please upload a valid Government ID (.jpg, .jpeg, .png, or .pdf, max 5MB).';
+      setNameChangeError(msg);
+      setNameFieldErrors(prev => ({ ...prev, document: msg }));
+      toast.error(msg);
       return;
     }
 
     const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'application/pdf'];
     if (!allowedMimes.includes(idDocumentFile.type)) {
-      setNameChangeError('Only .jpg, .jpeg, .png, or .pdf files are accepted.');
+      const msg = 'Only .jpg, .jpeg, .png, or .pdf files are accepted.';
+      setNameChangeError(msg);
+      setNameFieldErrors(prev => ({ ...prev, document: msg }));
+      toast.error(msg);
       return;
     }
 
     if (idDocumentFile.size > 5 * 1024 * 1024) {
-      setNameChangeError('File size exceeds the 5MB limit. Please choose a smaller file.');
+      const msg = 'File size exceeds the 5MB limit. Please choose a smaller file.';
+      setNameChangeError(msg);
+      setNameFieldErrors(prev => ({ ...prev, document: msg }));
+      toast.error(msg);
       return;
     }
 
@@ -115,9 +138,12 @@ export default function ProfileSettings() {
       setLatestNameRequest(data.request);
       setShowNameChangeModal(false);
       setIdDocumentFile(null);
-      setStatus(data.message || 'Name change request submitted for Super Admin review.');
+      const successMsg = data.message || 'Name change request submitted for Super Admin review.';
+      setStatus(successMsg);
+      toast.success(successMsg);
     } catch (err) {
       setNameChangeError(err.message);
+      toast.error(err.message);
     } finally {
       setNameChangeSubmitting(false);
     }
@@ -176,10 +202,15 @@ export default function ProfileSettings() {
     setStatus('');
 
     const cleanedForm = { ...formData };
+    const nextFieldErrors = {};
+
     if (cleanedForm.phone && String(cleanedForm.phone).trim() !== '') {
       const phoneCheck = validatePhone(cleanedForm.phone);
       if (!phoneCheck.valid) {
+        nextFieldErrors.phone = phoneCheck.error;
+        setFieldErrors(nextFieldErrors);
         setStatus(`Error: ${phoneCheck.error}`);
+        toast.error(phoneCheck.error);
         return;
       }
       cleanedForm.phone = phoneCheck.normalized;
@@ -187,11 +218,15 @@ export default function ProfileSettings() {
     if (cleanedForm.emergencyContactPhone && String(cleanedForm.emergencyContactPhone).trim() !== '') {
       const emCheck = validatePhone(cleanedForm.emergencyContactPhone);
       if (!emCheck.valid) {
+        nextFieldErrors.emergencyContactPhone = emCheck.error;
+        setFieldErrors(nextFieldErrors);
         setStatus(`Error: Emergency contact — ${emCheck.error}`);
+        toast.error(`Emergency contact: ${emCheck.error}`);
         return;
       }
       cleanedForm.emergencyContactPhone = emCheck.normalized;
     }
+    setFieldErrors({});
 
     setLoading(true);
     try {
@@ -210,8 +245,10 @@ export default function ProfileSettings() {
       if (data.user && updateUser) updateUser(data.user);
       if (refreshUser) await refreshUser();
       setStatus('Profile updated successfully!');
+      toast.success('Profile updated successfully!');
     } catch (err) {
       setStatus(`Error: ${err.message}`);
+      toast.error(err.message);
     } finally {
       setLoading(false);
     }
@@ -404,9 +441,17 @@ export default function ProfileSettings() {
             <input
               type="text"
               value={formData.phone}
-              onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-              style={{ width: '100%', padding: '0.5rem', border: '1px solid rgba(0,0,0,0.1)' }}
+              onChange={(e) => {
+                setFormData({ ...formData, phone: e.target.value });
+                if (fieldErrors.phone) setFieldErrors(prev => ({ ...prev, phone: undefined }));
+              }}
+              style={{ width: '100%', padding: '0.5rem', border: fieldErrors.phone ? '1px solid var(--rust, #A4451F)' : '1px solid rgba(0,0,0,0.1)' }}
             />
+            {fieldErrors.phone && (
+              <span style={{ color: 'var(--rust, #A4451F)', fontSize: '0.76rem', marginTop: '3px', display: 'block' }}>
+                {fieldErrors.phone}
+              </span>
+            )}
           </div>
         </div>
 
@@ -431,9 +476,17 @@ export default function ProfileSettings() {
               <input
                 type="text"
                 value={formData.emergencyContactPhone}
-                onChange={(e) => setFormData({ ...formData, emergencyContactPhone: e.target.value })}
-                style={{ width: '100%', padding: '0.5rem', border: '1px solid rgba(0,0,0,0.1)' }}
+                onChange={(e) => {
+                  setFormData({ ...formData, emergencyContactPhone: e.target.value });
+                  if (fieldErrors.emergencyContactPhone) setFieldErrors(prev => ({ ...prev, emergencyContactPhone: undefined }));
+                }}
+                style={{ width: '100%', padding: '0.5rem', border: fieldErrors.emergencyContactPhone ? '1px solid var(--rust, #A4451F)' : '1px solid rgba(0,0,0,0.1)' }}
               />
+              {fieldErrors.emergencyContactPhone && (
+                <span style={{ color: 'var(--rust, #A4451F)', fontSize: '0.76rem', marginTop: '3px', display: 'block' }}>
+                  {fieldErrors.emergencyContactPhone}
+                </span>
+              )}
             </div>
           </div>
           <div style={{ marginBottom: '1rem' }}>

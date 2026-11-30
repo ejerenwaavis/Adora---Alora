@@ -124,7 +124,7 @@ export default function ConciergeLayout() {
         </div>
       </aside>
 
-      {/* â”€â”€ MAIN CONTENT AREA â”€â”€ */}
+      {/* ── MAIN CONTENT AREA ── */}
       <main style={{ flex: 1, height: '100vh', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
         <Outlet />
       </main>

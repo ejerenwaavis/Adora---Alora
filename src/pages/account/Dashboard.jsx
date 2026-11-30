@@ -65,14 +65,14 @@ function WaitlistClaimCard({ booking, onClaim, onDecline, claimingId, decliningI
             Spot Open (Waitlist Priority)
           </span>
           <span style={{ fontSize: '13px', fontWeight: 600, color: isExpired ? '#8B2020' : '#A4451F' }}>
-            â±ï¸ {isExpired ? 'Claim window expired' : `${timeLeft} remaining to claim`}
+            ⏱ {isExpired ? 'Claim window expired' : `${timeLeft} remaining to claim`}
           </span>
         </div>
         <h3 style={{ fontFamily: 'var(--font-heading)', fontSize: '1.25rem', margin: '0.2rem 0', color: 'var(--cocoa-deep)' }}>
           {className}
         </h3>
         <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--taupe)' }}>
-          {startTime.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} at {startTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} Â· {classSession?.instructor?.firstName} {classSession?.instructor?.lastName}
+          {startTime.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} at {startTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · {classSession?.instructor?.firstName} {classSession?.instructor?.lastName}
         </p>
       </div>
 
@@ -557,7 +557,7 @@ export default function Dashboard({ defaultTab }) {
               <div>
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: 'rgba(200, 155, 74, 0.12)', color: 'var(--rust)', padding: '0.25rem 0.65rem', borderRadius: '4px', fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.12em', fontWeight: 600, marginBottom: '0.65rem' }}>
                   {nextPassType === 'event' ? <IconTicket size={12} color="var(--rust)" /> : <IconQr size={12} color="var(--rust)" />}
-                  <span>Next Upcoming Pass Â· {nextPassType === 'event' ? 'Loft Event' : 'Movement Studio'}</span>
+                  <span>Next Upcoming Pass · {nextPassType === 'event' ? 'Loft Event' : 'Movement Studio'}</span>
                 </div>
                 <h3 style={{ fontFamily: 'var(--font-heading)', fontSize: '1.75rem', color: 'var(--cocoa-deep)', margin: '0 0 0.5rem', fontWeight: 400 }}>
                   {nextPassType === 'event' ? nextPass.event?.title : nextPass.classSession?.classType?.name}
@@ -645,7 +645,7 @@ export default function Dashboard({ defaultTab }) {
         </div>
       )}
 
-      {/* â”€â”€â”€ TAB 2: MY BOOKINGS & PASSES â”€â”€â”€ */}
+      {/* ─── TAB 2: MY BOOKINGS & PASSES ─── */}
       {activeTab === 'bookings' && (
         <div>
           {/* Subfilter Bar */}
@@ -727,11 +727,11 @@ export default function Dashboard({ defaultTab }) {
                               <IconCalendar size={13} color="var(--taupe)" />
                               {new Date(session?.startTime).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} at {new Date(session?.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                             </span>
-                            {session?.instructor && <span>Â· Instructor: {session.instructor.firstName} {session.instructor.lastName}</span>}
+                            {session?.instructor && <span>· Instructor: {session.instructor.firstName} {session.instructor.lastName}</span>}
                           </div>
                           <div style={{ fontSize: '0.8rem', color: 'var(--forest)', marginTop: '4px', display: 'flex', alignItems: 'center', gap: '5px' }}>
                             <IconPin size={13} color="var(--forest)" />
-                            <span>{session?.classType?.room || 'Movement Studio Level 2'} Â· Duration: {session?.classType?.durationMinutes || 50} mins</span>
+                            <span>{session?.classType?.room || 'Movement Studio Level 2'} · Duration: {session?.classType?.durationMinutes || 50} mins</span>
                           </div>
                         </div>
 
@@ -828,11 +828,11 @@ export default function Dashboard({ defaultTab }) {
                           </div>
                           <div style={{ fontSize: '0.88rem', color: 'var(--taupe)', marginTop: '6px', display: 'flex', alignItems: 'center', gap: '5px' }}>
                             <IconCalendar size={13} color="var(--taupe)" />
-                            <span>{evt?.startDate ? new Date(evt.startDate).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : 'Scheduled'} {evt?.time ? `Â· ${evt.time}` : ''}</span>
+                            <span>{evt?.startDate ? new Date(evt.startDate).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : 'Scheduled'} {evt?.time ? `· ${evt.time}` : ''}</span>
                           </div>
                           <div style={{ fontSize: '0.8rem', color: 'var(--rust)', marginTop: '4px', display: 'flex', alignItems: 'center', gap: '5px' }}>
                             <IconPin size={13} color="var(--rust)" />
-                            <span>{evt?.space || 'The Loft'} Â· Tickets: {eventBooking.quantity || 1}</span>
+                            <span>{evt?.space || 'The Loft'} · Tickets: {eventBooking.quantity || 1}</span>
                           </div>
                         </div>
 
@@ -1006,7 +1006,7 @@ export default function Dashboard({ defaultTab }) {
         </div>
       )}
 
-      {/* â”€â”€â”€ TAB 4: WAIVER & HEALTH â”€â”€â”€ */}
+      {/* ─── TAB 4: WAIVER & HEALTH ─── */}
       {activeTab === 'waiver' && (
           <div style={{ width: '100%' }}>
           <div className={styles.card}>

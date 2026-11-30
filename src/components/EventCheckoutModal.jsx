@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
 import styles from './EventCheckoutModal.module.css';
 import { validateName, validateEmail, validatePhone } from '../utils/validation';
 import { openPaystackInline } from '../utils/paystackInline';
@@ -8,6 +9,8 @@ import OrderConfirmationModal from './OrderConfirmationModal';
 
 export default function EventCheckoutModal({ event, onClose, onComplete }) {
   const { user } = useAuth();
+  const { toast } = useToast();
+  const [fieldErrors, setFieldErrors] = useState({});
   const [form, setForm] = useState(() => {
     try {
       const savedStr = sessionStorage.getItem('ah_backup_event_cart');
@@ -186,15 +189,26 @@ export default function EventCheckoutModal({ event, onClose, onComplete }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     const nameCheck = validateName(form.customerName, 'Full name');
-    if (!nameCheck.valid) { setError(nameCheck.error); return; }
     const emailCheck = validateEmail(form.customerEmail);
-    if (!emailCheck.valid) { setError(emailCheck.error); return; }
-    let normalizedPhone = '';
+    let phoneCheck = { valid: true, normalized: '' };
     if (form.customerPhone && String(form.customerPhone).trim() !== '') {
-      const phoneCheck = validatePhone(form.customerPhone);
-      if (!phoneCheck.valid) { setError(phoneCheck.error); return; }
-      normalizedPhone = phoneCheck.normalized;
+      phoneCheck = validatePhone(form.customerPhone);
     }
+
+    const nextFieldErrors = {
+      ...(nameCheck.valid ? {} : { customerName: nameCheck.error }),
+      ...(emailCheck.valid ? {} : { customerEmail: emailCheck.error }),
+      ...(phoneCheck.valid ? {} : { customerPhone: phoneCheck.error })
+    };
+    setFieldErrors(nextFieldErrors);
+
+    if (!nameCheck.valid || !emailCheck.valid || !phoneCheck.valid) {
+      const firstErr = nameCheck.error || emailCheck.error || phoneCheck.error;
+      setError(firstErr);
+      toast.error(firstErr);
+      return;
+    }
+    const normalizedPhone = phoneCheck.normalized;
 
     isResolvedRef.current = false;
     isInlineOpenRef.current = false;
@@ -279,7 +293,9 @@ export default function EventCheckoutModal({ event, onClose, onComplete }) {
         setLoading(false);
       }
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to complete booking. Please try again.');
+      const msg = err.response?.data?.error || 'Failed to complete booking. Please try again.';
+      setError(msg);
+      toast.error(msg);
       setLoading(false);
     }
   };
@@ -351,9 +367,18 @@ export default function EventCheckoutModal({ event, onClose, onComplete }) {
                 type="text" 
                 className={styles.input} 
                 value={form.customerName} 
-                onChange={e => setForm({...form, customerName: e.target.value})}
+                onChange={e => {
+                  setForm({...form, customerName: e.target.value});
+                  if (fieldErrors.customerName) setFieldErrors(prev => ({ ...prev, customerName: undefined }));
+                }}
+                style={fieldErrors.customerName ? { borderColor: 'var(--rust, #A4451F)', background: '#FFFDF9' } : undefined}
                 required 
               />
+              {fieldErrors.customerName && (
+                <span style={{ color: 'var(--rust, #A4451F)', fontSize: '0.76rem', marginTop: '3px', display: 'block' }}>
+                  {fieldErrors.customerName}
+                </span>
+              )}
             </div>
 
             <div className={styles.formGroup}>
@@ -362,9 +387,18 @@ export default function EventCheckoutModal({ event, onClose, onComplete }) {
                 type="email" 
                 className={styles.input} 
                 value={form.customerEmail} 
-                onChange={e => setForm({...form, customerEmail: e.target.value})}
+                onChange={e => {
+                  setForm({...form, customerEmail: e.target.value});
+                  if (fieldErrors.customerEmail) setFieldErrors(prev => ({ ...prev, customerEmail: undefined }));
+                }}
+                style={fieldErrors.customerEmail ? { borderColor: 'var(--rust, #A4451F)', background: '#FFFDF9' } : undefined}
                 required 
               />
+              {fieldErrors.customerEmail && (
+                <span style={{ color: 'var(--rust, #A4451F)', fontSize: '0.76rem', marginTop: '3px', display: 'block' }}>
+                  {fieldErrors.customerEmail}
+                </span>
+              )}
             </div>
 
             <div className={styles.formGroup}>
@@ -373,9 +407,18 @@ export default function EventCheckoutModal({ event, onClose, onComplete }) {
                 type="text" 
                 className={styles.input} 
                 value={form.customerPhone} 
-                onChange={e => setForm({...form, customerPhone: e.target.value})}
+                onChange={e => {
+                  setForm({...form, customerPhone: e.target.value});
+                  if (fieldErrors.customerPhone) setFieldErrors(prev => ({ ...prev, customerPhone: undefined }));
+                }}
+                style={fieldErrors.customerPhone ? { borderColor: 'var(--rust, #A4451F)', background: '#FFFDF9' } : undefined}
                 placeholder="+234 803 123 4567"
               />
+              {fieldErrors.customerPhone && (
+                <span style={{ color: 'var(--rust, #A4451F)', fontSize: '0.76rem', marginTop: '3px', display: 'block' }}>
+                  {fieldErrors.customerPhone}
+                </span>
+              )}
             </div>
 
             <div className={styles.totalRow}>

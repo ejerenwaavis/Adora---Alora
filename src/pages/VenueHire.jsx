@@ -4,6 +4,7 @@ import styles from './VenueHire.module.css';
 import PageHeader from '../components/ui/PageHeader';
 import Button from '../components/ui/Button';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
 import { IconShieldCheck, IconCheck, IconClock, IconX } from '../components/ui/LineIcons';
 import HoneypotField from '../components/common/HoneypotField';
 import { validateName, validateEmail, validatePhone } from '../utils/validation';
@@ -55,6 +56,7 @@ const FALLBACK_VENUES = {
 
 export default function VenueHire({ section }) {
   const { user } = useAuth();
+  const { toast } = useToast();
   const [venuesMap, setVenuesMap] = useState(FALLBACK_VENUES);
   const [activeVenue, setActiveVenue] = useState(section || 'the-loft');
   const [imageIndex, setImageIndex] = useState(0);
@@ -62,6 +64,7 @@ export default function VenueHire({ section }) {
   const [submitting, setSubmitting] = useState(false);
   const [submittedEnquiry, setSubmittedEnquiry] = useState(null);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
 
   // Form State
   const [formData, setFormData] = useState({
@@ -148,13 +151,24 @@ export default function VenueHire({ section }) {
   const handleFormSubmit = async (e) => {
     e.preventDefault();
     const firstCheck = validateName(formData.firstName, 'First name');
-    if (!firstCheck.valid) { setError(firstCheck.error); return; }
     const lastCheck = validateName(formData.lastName, 'Last name');
-    if (!lastCheck.valid) { setError(lastCheck.error); return; }
     const emailCheck = validateEmail(formData.email);
-    if (!emailCheck.valid) { setError(emailCheck.error); return; }
     const phoneCheck = validatePhone(formData.phone);
-    if (!phoneCheck.valid) { setError(phoneCheck.error); return; }
+
+    const nextFieldErrors = {
+      ...(firstCheck.valid ? {} : { firstName: firstCheck.error }),
+      ...(lastCheck.valid ? {} : { lastName: lastCheck.error }),
+      ...(emailCheck.valid ? {} : { email: emailCheck.error }),
+      ...(phoneCheck.valid ? {} : { phone: phoneCheck.error })
+    };
+    setFieldErrors(nextFieldErrors);
+
+    if (!firstCheck.valid || !lastCheck.valid || !emailCheck.valid || !phoneCheck.valid) {
+      const firstErr = firstCheck.error || lastCheck.error || emailCheck.error || phoneCheck.error;
+      setError(firstErr);
+      toast.error(firstErr);
+      return;
+    }
 
     setSubmitting(true);
     setError('');
@@ -169,12 +183,17 @@ export default function VenueHire({ section }) {
       });
       if (res.data.success) {
         setSubmittedEnquiry(res.data.enquiry);
+        toast.success('Venue hire enquiry received! Our concierge team will reach out shortly.');
       } else {
-        setError(res.data.error || 'Failed to submit enquiry. Please try again.');
+        const msg = res.data.error || 'Failed to submit enquiry. Please try again.';
+        setError(msg);
+        toast.error(msg);
       }
     } catch (err) {
       console.error(err);
-      setError(err.response?.data?.error || 'Network error submitting enquiry. Please check your connection.');
+      const msg = err.response?.data?.error || 'Network error submitting enquiry. Please check your connection.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -293,8 +312,13 @@ export default function VenueHire({ section }) {
                 required 
                 placeholder="e.g. Jane" 
                 value={formData.firstName}
-                onChange={e => setFormData({ ...formData, firstName: e.target.value })}
+                onChange={e => {
+                  setFormData({ ...formData, firstName: e.target.value });
+                  if (fieldErrors.firstName) setFieldErrors(prev => ({ ...prev, firstName: undefined }));
+                }}
+                style={fieldErrors.firstName ? { borderColor: 'var(--rust, #A4451F)' } : undefined}
               />
+              {fieldErrors.firstName && <span style={{ color: 'var(--rust, #A4451F)', fontSize: '0.76rem', marginTop: '3px', display: 'block' }}>{fieldErrors.firstName}</span>}
             </div>
             <div className={styles.inputGroup}>
               <label>Last Name *</label>
@@ -303,8 +327,13 @@ export default function VenueHire({ section }) {
                 required 
                 placeholder="e.g. Doe" 
                 value={formData.lastName}
-                onChange={e => setFormData({ ...formData, lastName: e.target.value })}
+                onChange={e => {
+                  setFormData({ ...formData, lastName: e.target.value });
+                  if (fieldErrors.lastName) setFieldErrors(prev => ({ ...prev, lastName: undefined }));
+                }}
+                style={fieldErrors.lastName ? { borderColor: 'var(--rust, #A4451F)' } : undefined}
               />
+              {fieldErrors.lastName && <span style={{ color: 'var(--rust, #A4451F)', fontSize: '0.76rem', marginTop: '3px', display: 'block' }}>{fieldErrors.lastName}</span>}
             </div>
             <div className={styles.inputGroup}>
               <label>Email Address *</label>
@@ -313,8 +342,13 @@ export default function VenueHire({ section }) {
                 required 
                 placeholder="jane@example.com" 
                 value={formData.email}
-                onChange={e => setFormData({ ...formData, email: e.target.value })}
+                onChange={e => {
+                  setFormData({ ...formData, email: e.target.value });
+                  if (fieldErrors.email) setFieldErrors(prev => ({ ...prev, email: undefined }));
+                }}
+                style={fieldErrors.email ? { borderColor: 'var(--rust, #A4451F)' } : undefined}
               />
+              {fieldErrors.email && <span style={{ color: 'var(--rust, #A4451F)', fontSize: '0.76rem', marginTop: '3px', display: 'block' }}>{fieldErrors.email}</span>}
             </div>
             
             <div className={styles.inputGroup}>
@@ -324,8 +358,13 @@ export default function VenueHire({ section }) {
                 required 
                 placeholder="+234 800 000 0000" 
                 value={formData.phone}
-                onChange={e => setFormData({ ...formData, phone: e.target.value })}
+                onChange={e => {
+                  setFormData({ ...formData, phone: e.target.value });
+                  if (fieldErrors.phone) setFieldErrors(prev => ({ ...prev, phone: undefined }));
+                }}
+                style={fieldErrors.phone ? { borderColor: 'var(--rust, #A4451F)' } : undefined}
               />
+              {fieldErrors.phone && <span style={{ color: 'var(--rust, #A4451F)', fontSize: '0.76rem', marginTop: '3px', display: 'block' }}>{fieldErrors.phone}</span>}
             </div>
             <div className={styles.inputGroup}>
               <label>Organisation (where applicable)</label>

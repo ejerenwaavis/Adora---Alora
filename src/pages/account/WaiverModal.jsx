@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
 import { IconX, IconShieldCheck, IconPen, IconCheck, IconAlert } from '../../components/ui/LineIcons';
 import { validateName, validatePhone } from '../../utils/validation';
 
@@ -59,6 +60,7 @@ const DEFAULT_WAIVER_CONTENT = `
 
 export default function WaiverModal({ isOpen, onClose, onWaiverSigned }) {
   const { user, authFetch, refreshUser, updateUser } = useAuth();
+  const { toast } = useToast();
   const [agreed, setAgreed] = useState(false);
   const [hasScrolledToBottom, setHasScrolledToBottom] = useState(false);
   const [signature, setSignature] = useState('');
@@ -72,6 +74,7 @@ export default function WaiverModal({ isOpen, onClose, onWaiverSigned }) {
   const [loadingWaiver, setLoadingWaiver] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
 
   const scrollRef = useRef(null);
 
@@ -126,23 +129,36 @@ export default function WaiverModal({ isOpen, onClose, onWaiverSigned }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!hasScrolledToBottom) {
-      setError('Please scroll through and read the entire liability waiver before signing.');
+      const msg = 'Please scroll through and read the entire liability waiver before signing.';
+      setError(msg);
+      toast.error(msg);
       return;
     }
 
     const emNameCheck = validateName(emergencyName, 'Emergency contact name');
-    if (!emNameCheck.valid) { setError(emNameCheck.error); return; }
     const emPhoneCheck = validatePhone(emergencyPhone);
-    if (!emPhoneCheck.valid) { setError(`Emergency contact phone: ${emPhoneCheck.error}`); return; }
     const emRelCheck = validateName(emergencyRelation, 'Emergency contact relationship');
-    if (!emRelCheck.valid) { setError(emRelCheck.error); return; }
+    const sigCheck = validateName(signature, 'Digital signature');
 
-    if (!agreed) {
-      setError('Please acknowledge and check the confirmation box.');
+    const nextFieldErrors = {
+      ...(emNameCheck.valid ? {} : { emergencyName: emNameCheck.error }),
+      ...(emPhoneCheck.valid ? {} : { emergencyPhone: emPhoneCheck.error }),
+      ...(emRelCheck.valid ? {} : { emergencyRelation: emRelCheck.error }),
+      ...(sigCheck.valid ? {} : { signature: sigCheck.error })
+    };
+    setFieldErrors(nextFieldErrors);
+
+    if (!emNameCheck.valid || !emPhoneCheck.valid || !emRelCheck.valid || !sigCheck.valid) {
+      const firstErr = emNameCheck.error || emPhoneCheck.error || emRelCheck.error || sigCheck.error;
+      setError(firstErr);
+      toast.error(firstErr);
       return;
     }
-    if (!signature.trim()) {
-      setError('Please type your full legal name as your digital signature.');
+
+    if (!agreed) {
+      const msg = 'Please acknowledge and check the confirmation box.';
+      setError(msg);
+      toast.error(msg);
       return;
     }
 
@@ -166,16 +182,21 @@ export default function WaiverModal({ isOpen, onClose, onWaiverSigned }) {
 
       const data = await res.json();
       if (res.ok && data.success) {
+        toast.success('Liability waiver signed & verified.');
         if (data.user && updateUser) updateUser(data.user);
         if (refreshUser) await refreshUser();
         if (onWaiverSigned) await onWaiverSigned(data.user);
         onClose();
       } else {
-        setError(data.error || data.message || 'Failed to submit waiver. Please try again.');
+        const msg = data.error || data.message || 'Failed to submit waiver. Please try again.';
+        setError(msg);
+        toast.error(msg);
       }
     } catch (err) {
       console.error(err);
-      setError('Network error submitting waiver. Please check your connection.');
+      const msg = 'Network error submitting waiver. Please check your connection.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -310,9 +331,13 @@ export default function WaiverModal({ isOpen, onClose, onWaiverSigned }) {
                   required
                   placeholder="e.g. Jane Doe"
                   value={emergencyName}
-                  onChange={(e) => setEmergencyName(e.target.value)}
-                  style={{ width: '100%', padding: '8px 10px', borderRadius: '4px', border: '1px solid rgba(227, 211, 184, 0.9)', fontSize: '12.5px', background: '#FFFDF9', boxSizing: 'border-box' }}
+                  onChange={(e) => {
+                    setEmergencyName(e.target.value);
+                    if (fieldErrors.emergencyName) setFieldErrors(prev => ({ ...prev, emergencyName: undefined }));
+                  }}
+                  style={{ width: '100%', padding: '8px 10px', borderRadius: '4px', border: fieldErrors.emergencyName ? '1px solid var(--rust, #A4451F)' : '1px solid rgba(227, 211, 184, 0.9)', fontSize: '12.5px', background: '#FFFDF9', boxSizing: 'border-box' }}
                 />
+                {fieldErrors.emergencyName && <span style={{ color: 'var(--rust, #A4451F)', fontSize: '11px', marginTop: '2px', display: 'block' }}>{fieldErrors.emergencyName}</span>}
               </div>
               <div>
                 <label style={{ display: 'block', fontSize: '11px', color: '#2B2015', marginBottom: '3px', fontWeight: 600 }}>Contact Phone *</label>
@@ -321,9 +346,13 @@ export default function WaiverModal({ isOpen, onClose, onWaiverSigned }) {
                   required
                   placeholder="e.g. +234 803 123 4567"
                   value={emergencyPhone}
-                  onChange={(e) => setEmergencyPhone(e.target.value)}
-                  style={{ width: '100%', padding: '8px 10px', borderRadius: '4px', border: '1px solid rgba(227, 211, 184, 0.9)', fontSize: '12.5px', background: '#FFFDF9', boxSizing: 'border-box' }}
+                  onChange={(e) => {
+                    setEmergencyPhone(e.target.value);
+                    if (fieldErrors.emergencyPhone) setFieldErrors(prev => ({ ...prev, emergencyPhone: undefined }));
+                  }}
+                  style={{ width: '100%', padding: '8px 10px', borderRadius: '4px', border: fieldErrors.emergencyPhone ? '1px solid var(--rust, #A4451F)' : '1px solid rgba(227, 211, 184, 0.9)', fontSize: '12.5px', background: '#FFFDF9', boxSizing: 'border-box' }}
                 />
+                {fieldErrors.emergencyPhone && <span style={{ color: 'var(--rust, #A4451F)', fontSize: '11px', marginTop: '2px', display: 'block' }}>{fieldErrors.emergencyPhone}</span>}
               </div>
               <div>
                 <label style={{ display: 'block', fontSize: '11px', color: '#2B2015', marginBottom: '3px', fontWeight: 600 }}>Relationship *</label>
@@ -332,9 +361,13 @@ export default function WaiverModal({ isOpen, onClose, onWaiverSigned }) {
                   required
                   placeholder="e.g. Spouse, Parent, Sibling"
                   value={emergencyRelation}
-                  onChange={(e) => setEmergencyRelation(e.target.value)}
-                  style={{ width: '100%', padding: '8px 10px', borderRadius: '4px', border: '1px solid rgba(227, 211, 184, 0.9)', fontSize: '12.5px', background: '#FFFDF9', boxSizing: 'border-box' }}
+                  onChange={(e) => {
+                    setEmergencyRelation(e.target.value);
+                    if (fieldErrors.emergencyRelation) setFieldErrors(prev => ({ ...prev, emergencyRelation: undefined }));
+                  }}
+                  style={{ width: '100%', padding: '8px 10px', borderRadius: '4px', border: fieldErrors.emergencyRelation ? '1px solid var(--rust, #A4451F)' : '1px solid rgba(227, 211, 184, 0.9)', fontSize: '12.5px', background: '#FFFDF9', boxSizing: 'border-box' }}
                 />
+                {fieldErrors.emergencyRelation && <span style={{ color: 'var(--rust, #A4451F)', fontSize: '11px', marginTop: '2px', display: 'block' }}>{fieldErrors.emergencyRelation}</span>}
               </div>
             </div>
             <div style={{ marginTop: '10px' }}>

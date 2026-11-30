@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
 import styles from './FashionCheckoutModal.module.css';
 import { validateName, validateEmail, validatePhone } from '../utils/validation';
 
 export default function FashionCheckoutModal({ item, initialSize, onClose, onComplete }) {
   const { user } = useAuth();
+  const { toast } = useToast();
   const [selectedSize, setSelectedSize] = useState(initialSize || (item.sizes && item.sizes[0]) || '');
   const [form, setForm] = useState({
     customerName: user ? `${user.firstName || ''} ${user.lastName || ''}`.trim() : '',
@@ -15,6 +17,7 @@ export default function FashionCheckoutModal({ item, initialSize, onClose, onCom
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [fieldErrors, setFieldErrors] = useState({});
   const [orderResult, setOrderResult] = useState(null);
 
   useEffect(() => {
@@ -40,16 +43,29 @@ export default function FashionCheckoutModal({ item, initialSize, onClose, onCom
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (item.sizes && item.sizes.length > 0 && !selectedSize) {
-      setError('Please select a size.');
+      const msg = 'Please select a size.';
+      setError(msg);
+      toast.error(msg);
       return;
     }
 
     const nameCheck = validateName(form.customerName, 'Full name');
-    if (!nameCheck.valid) { setError(nameCheck.error); return; }
     const emailCheck = validateEmail(form.customerEmail);
-    if (!emailCheck.valid) { setError(emailCheck.error); return; }
     const phoneCheck = validatePhone(form.customerPhone);
-    if (!phoneCheck.valid) { setError(phoneCheck.error); return; }
+
+    const nextErrors = {
+      ...(nameCheck.valid ? {} : { customerName: nameCheck.error }),
+      ...(emailCheck.valid ? {} : { customerEmail: emailCheck.error }),
+      ...(phoneCheck.valid ? {} : { customerPhone: phoneCheck.error })
+    };
+    setFieldErrors(nextErrors);
+
+    if (!nameCheck.valid || !emailCheck.valid || !phoneCheck.valid) {
+      const firstErr = nameCheck.error || emailCheck.error || phoneCheck.error;
+      setError(firstErr);
+      toast.error(firstErr);
+      return;
+    }
 
     setLoading(true);
     setError(null);
@@ -65,10 +81,13 @@ export default function FashionCheckoutModal({ item, initialSize, onClose, onCom
 
       if (res.status === 201) {
         setOrderResult(res.data.order);
+        toast.success(form.orderType === 'RESERVATION' ? 'Boutique reservation confirmed!' : 'Fashion order confirmed!');
         if (onComplete) onComplete(res.data.order);
       }
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to place order. Please try again.');
+      const msg = err.response?.data?.error || 'Failed to place order. Please try again.';
+      setError(msg);
+      toast.error(msg);
       setLoading(false);
     }
   };
@@ -148,10 +167,15 @@ export default function FashionCheckoutModal({ item, initialSize, onClose, onCom
                   type="text" 
                   className={styles.input} 
                   value={form.customerName} 
-                  onChange={e => setForm({...form, customerName: e.target.value})}
+                  onChange={e => {
+                    setForm({...form, customerName: e.target.value});
+                    if (fieldErrors.customerName) setFieldErrors(prev => ({ ...prev, customerName: undefined }));
+                  }}
+                  style={fieldErrors.customerName ? { borderColor: 'var(--rust, #A4451F)' } : undefined}
                   placeholder="e.g. Maya Lin"
                   required 
                 />
+                {fieldErrors.customerName && <span style={{ color: 'var(--rust, #A4451F)', fontSize: '0.76rem', marginTop: '3px', display: 'block' }}>{fieldErrors.customerName}</span>}
               </div>
 
               <div className={styles.formGroup}>
@@ -160,10 +184,15 @@ export default function FashionCheckoutModal({ item, initialSize, onClose, onCom
                   type="email" 
                   className={styles.input} 
                   value={form.customerEmail} 
-                  onChange={e => setForm({...form, customerEmail: e.target.value})}
+                  onChange={e => {
+                    setForm({...form, customerEmail: e.target.value});
+                    if (fieldErrors.customerEmail) setFieldErrors(prev => ({ ...prev, customerEmail: undefined }));
+                  }}
+                  style={fieldErrors.customerEmail ? { borderColor: 'var(--rust, #A4451F)' } : undefined}
                   placeholder="name@example.com"
                   required 
                 />
+                {fieldErrors.customerEmail && <span style={{ color: 'var(--rust, #A4451F)', fontSize: '0.76rem', marginTop: '3px', display: 'block' }}>{fieldErrors.customerEmail}</span>}
               </div>
 
               <div className={styles.formGroup}>
@@ -172,10 +201,15 @@ export default function FashionCheckoutModal({ item, initialSize, onClose, onCom
                   type="tel" 
                   className={styles.input} 
                   value={form.customerPhone} 
-                  onChange={e => setForm({...form, customerPhone: e.target.value})}
+                  onChange={e => {
+                    setForm({...form, customerPhone: e.target.value});
+                    if (fieldErrors.customerPhone) setFieldErrors(prev => ({ ...prev, customerPhone: undefined }));
+                  }}
+                  style={fieldErrors.customerPhone ? { borderColor: 'var(--rust, #A4451F)' } : undefined}
                   placeholder="+234 800 000 0000"
                   required 
                 />
+                {fieldErrors.customerPhone && <span style={{ color: 'var(--rust, #A4451F)', fontSize: '0.76rem', marginTop: '3px', display: 'block' }}>{fieldErrors.customerPhone}</span>}
               </div>
 
               <div className={styles.formGroup}>

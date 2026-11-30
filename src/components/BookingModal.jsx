@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
 import styles from './BookingModal.module.css';
 import WaiverModal from '../pages/account/WaiverModal';
 import { IconShieldCheck, IconCheck } from './ui/LineIcons';
@@ -8,6 +9,7 @@ import { isSafetyGateComplete } from '../utils/validation';
 
 export default function BookingModal({ session, onClose }) {
   const { user, authFetch, refreshUser, updateUser } = useAuth();
+  const { toast } = useToast();
   const [step, setStep] = useState(1);
   const [packs, setPacks] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -57,9 +59,11 @@ export default function BookingModal({ session, onClose }) {
       }
       
       if (refreshUser) await refreshUser();
+      toast.success('Class reservation confirmed!');
       setStep(3); // success
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     } finally {
       setLoading(false);
     }
@@ -94,9 +98,11 @@ export default function BookingModal({ session, onClose }) {
 
       if (refreshUser) await refreshUser();
       if (data.newCredits !== undefined) user.classCredits = data.newCredits;
+      toast.success('Class pack credits added to your account!');
       setStep(1);
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     } finally {
       setLoading(false);
     }

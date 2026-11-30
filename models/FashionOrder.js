@@ -1,4 +1,4 @@
-﻿const mongoose = require('mongoose');
+const mongoose = require('mongoose');
 
 const fashionOrderSchema = new mongoose.Schema({
   fashionItem: { type: mongoose.Schema.Types.ObjectId, ref: 'FashionItem', required: true },

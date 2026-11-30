@@ -60,10 +60,10 @@ import ActivityLogs    from './clerk/ActivityLogs.jsx';
 // Kitchen KDS
 import KitchenKDS from './kitchen/KitchenKDS.jsx';
 
-// â”€â”€ Route Guards â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Route Guards ──────────────────────────────────────────────────────────────
 function RequireAuth({ children }) {
   const { user, loading } = useAuth();
-  if (loading) return <div style={{ display:'flex', justifyContent:'center', padding:'8rem', color:'var(--taupe)', fontFamily:'var(--f-body)' }}>Loadingâ€¦</div>;
+  if (loading) return <div style={{ display:'flex', justifyContent:'center', padding:'8rem', color:'var(--taupe)', fontFamily:'var(--f-body)' }}>Loading…</div>;
   if (!user)   return <Navigate to="/login" replace />;
   return children;
 }
@@ -86,7 +86,7 @@ import ConciergeLayout from './concierge/ConciergeLayout.jsx';
 import ConciergeDashboard from './concierge/ConciergeDashboard.jsx';
 import WhatsAppInbox from './concierge/WhatsAppInbox.jsx';
 
-// â”€â”€ Role-Based Home Redirect â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Role-Based Home Redirect ──────────────────────────────────────────────────
 function StaffHomeRedirect() {
   const { user, loading } = useAuth();
   if (loading) return null;
@@ -103,7 +103,7 @@ function StaffHomeRedirect() {
   return <Navigate to="/login" replace />;
 }
 
-// â”€â”€ Hostname Detection â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Hostname Detection ────────────────────────────────────────────────────────
 const host = window.location.hostname;
 
 // Enable testing HQ mode on devices via IP address by using ?hq=true
@@ -112,7 +112,7 @@ if (window.location.search.includes('hq=false')) localStorage.removeItem('hq_ove
 
 const isInternal = host.startsWith('hq.') || host.startsWith('staff.') || host.startsWith('portal.') || host.startsWith('admin.') || localStorage.getItem('hq_override') === 'true';
 
-// â”€â”€ Public Router â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Public Router ─────────────────────────────────────────────────────────────
 const publicRouter = createBrowserRouter([
   {
     path: '/',
@@ -157,7 +157,7 @@ const publicRouter = createBrowserRouter([
 import InstructorLayout from './instructor/InstructorLayout.jsx';
 import InstructorDashboard from './instructor/InstructorDashboard.jsx';
 
-// â”€â”€ Internal Staff Router â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Internal Staff Router ─────────────────────────────────────────────────────
 const internalRouter = createBrowserRouter([
   {
     path: '/',

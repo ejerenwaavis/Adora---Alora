@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { IconShieldCheck, IconClock, IconPin, IconX, IconCheck, IconAlert } from '../components/ui/LineIcons';
