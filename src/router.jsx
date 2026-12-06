@@ -39,7 +39,6 @@ import FaqCMS          from './admin/FaqCMS.jsx';
 import MenuCMS         from './admin/MenuCMS.jsx';
 import ClassesCMS      from './admin/ClassesCMS.jsx';
 import ScheduleCMS     from './admin/ScheduleCMS.jsx';
-import FashionCMS      from './admin/FashionCMS.jsx';
 import EventsCMS       from './admin/EventsCMS.jsx';
 import CreditPacksCMS  from './admin/CreditPacksCMS.jsx';
 import SettingsCMS     from './admin/SettingsCMS.jsx';
@@ -152,7 +151,7 @@ const internalStaffRoutes = [
       { path: 'menu', element: <MenuCMS /> },
       { path: 'classes', element: <ClassesCMS /> },
       { path: 'timetable', element: <ScheduleCMS /> },
-      { path: 'fashion', element: <FashionCMS /> },
+      { path: 'fashion', element: <Navigate to="/admin" replace /> },
       { path: 'events', element: <EventsCMS /> },
       { path: 'credit-packs', element: <RequireRole roles={['admin', 'finance']}><CreditPacksCMS /></RequireRole> },
       { path: 'export', element: <RequireRole roles={['admin', 'content_editor', 'finance']}><ExportCMS /></RequireRole> },

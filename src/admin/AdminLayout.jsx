@@ -147,22 +147,6 @@ export default function AdminLayout() {
             </div>
           )}
 
-          {/* Fashion */}
-          {(isAdmin || isContentEditor) && (
-            <div className={styles.navGroup}>
-              <span className={styles.groupTitle}>
-                <Icon name="fashion" size={14} className={styles.groupIcon} />
-                Fashion
-              </span>
-              <Link to="/admin/fashion" className={isLinkActive('/admin/fashion') ? styles.active : ''} onClick={() => setIsMobileMenuOpen(false)}>
-                <Icon name="fashion" size={16} className={styles.navIcon} /> Fashion Items
-              </Link>
-              <Link to="/admin/fashion?tab=layers" className={isLinkActive('/admin/fashion', 'layers') ? styles.active : ''} onClick={() => setIsMobileMenuOpen(false)}>
-                <Icon name="layers" size={16} className={styles.navIcon} /> Fashion Layers
-              </Link>
-            </div>
-          )}
-
           {/* Venues & Events */}
           {(isAdmin || isContentEditor) && (
             <div className={styles.navGroup}>

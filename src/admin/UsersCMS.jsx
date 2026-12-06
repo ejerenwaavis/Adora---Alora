@@ -204,6 +204,12 @@ export default function UsersCMS() {
     }
     setPreviewMimeType(reqItem.documentMimeType || '');
     setPreviewError('');
+
+    if (!reqItem.documentPath) {
+      setPreviewLoading(false);
+      return;
+    }
+
     setPreviewLoading(true);
 
     try {
@@ -1778,48 +1784,50 @@ export default function UsersCMS() {
                 {reviewModalRequest.reason || 'No reason provided.'}
               </div>
 
-              {/* Embedded Government ID Preview */}
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                  <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--taupe)', fontWeight: 600 }}>
-                    Uploaded Government ID Document ({reviewModalRequest.documentOriginalName || reviewModalRequest.documentMimeType})
-                  </span>
-                  {previewBlobUrl && (
-                    <a
-                      href={previewBlobUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      style={{ fontSize: '0.76rem', color: 'var(--rust, #A4451F)', fontWeight: 600, textDecoration: 'underline' }}
-                    >
-                      Open Full Document ↗
-                    </a>
-                  )}
-                </div>
+              {/* Embedded Government ID Preview (only shown if a document was attached) */}
+              {reviewModalRequest.documentPath && (
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                    <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--taupe)', fontWeight: 600 }}>
+                      Uploaded Government ID Document ({reviewModalRequest.documentOriginalName || reviewModalRequest.documentMimeType})
+                    </span>
+                    {previewBlobUrl && (
+                      <a
+                        href={previewBlobUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ fontSize: '0.76rem', color: 'var(--rust, #A4451F)', fontWeight: 600, textDecoration: 'underline' }}
+                      >
+                        Open Full Document ↗
+                      </a>
+                    )}
+                  </div>
 
-                <div style={{ background: '#1E1610', borderRadius: '6px', minHeight: '280px', maxHeight: '380px', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', border: '1px solid rgba(227, 211, 184, 0.8)' }}>
-                  {previewLoading ? (
-                    <span style={{ color: '#F7EFE1', fontSize: '0.85rem' }}>Decrypting &amp; loading Government ID preview…</span>
-                  ) : previewError ? (
-                    <span style={{ color: '#F5C6BC', fontSize: '0.85rem', padding: '1rem' }}>{previewError}</span>
-                  ) : previewBlobUrl ? (
-                    previewMimeType === 'application/pdf' ? (
-                      <iframe
-                        src={previewBlobUrl}
-                        title="Government ID PDF Preview"
-                        style={{ width: '100%', height: '360px', border: 'none', background: '#FFF' }}
-                      />
+                  <div style={{ background: '#1E1610', borderRadius: '6px', minHeight: '280px', maxHeight: '380px', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', border: '1px solid rgba(227, 211, 184, 0.8)' }}>
+                    {previewLoading ? (
+                      <span style={{ color: '#F7EFE1', fontSize: '0.85rem' }}>Decrypting &amp; loading Government ID preview…</span>
+                    ) : previewError ? (
+                      <span style={{ color: '#F5C6BC', fontSize: '0.85rem', padding: '1rem' }}>{previewError}</span>
+                    ) : previewBlobUrl ? (
+                      previewMimeType === 'application/pdf' ? (
+                        <iframe
+                          src={previewBlobUrl}
+                          title="Government ID PDF Preview"
+                          style={{ width: '100%', height: '360px', border: 'none', background: '#FFF' }}
+                        />
+                      ) : (
+                        <img
+                          src={previewBlobUrl}
+                          alt="Uploaded Government ID"
+                          style={{ maxWidth: '100%', maxHeight: '360px', objectFit: 'contain' }}
+                        />
+                      )
                     ) : (
-                      <img
-                        src={previewBlobUrl}
-                        alt="Uploaded Government ID"
-                        style={{ maxWidth: '100%', maxHeight: '360px', objectFit: 'contain' }}
-                      />
-                    )
-                  ) : (
-                    <span style={{ color: '#F7EFE1', fontSize: '0.85rem' }}>No preview available</span>
-                  )}
+                      <span style={{ color: '#F7EFE1', fontSize: '0.85rem' }}>No preview available</span>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Admin Note */}
               <div>

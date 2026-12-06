@@ -95,49 +95,22 @@ export default function ProfileSettings() {
       return;
     }
 
-    if (!idDocumentFile) {
-      const msg = 'Please upload a valid Government ID (.jpg, .jpeg, .png, or .pdf, max 5MB).';
-      setNameChangeError(msg);
-      setNameFieldErrors(prev => ({ ...prev, document: msg }));
-      toast.error(msg);
-      return;
-    }
-
-    const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'application/pdf'];
-    if (!allowedMimes.includes(idDocumentFile.type)) {
-      const msg = 'Only .jpg, .jpeg, .png, or .pdf files are accepted.';
-      setNameChangeError(msg);
-      setNameFieldErrors(prev => ({ ...prev, document: msg }));
-      toast.error(msg);
-      return;
-    }
-
-    if (idDocumentFile.size > 5 * 1024 * 1024) {
-      const msg = 'File size exceeds the 5MB limit. Please choose a smaller file.';
-      setNameChangeError(msg);
-      setNameFieldErrors(prev => ({ ...prev, document: msg }));
-      toast.error(msg);
-      return;
-    }
-
     setNameChangeSubmitting(true);
     try {
-      const payload = new FormData();
-      payload.append('requestedFirstName', firstCheck.normalized);
-      payload.append('requestedLastName', lastCheck.normalized);
-      payload.append('reason', nameChangeForm.reason || '');
-      payload.append('document', idDocumentFile);
-
       const res = await authFetch('/api/user/name-change-request', {
         method: 'POST',
-        body: payload
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requestedFirstName: firstCheck.normalized,
+          requestedLastName: lastCheck.normalized,
+          reason: nameChangeForm.reason || ''
+        })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to submit name change request');
 
       setLatestNameRequest(data.request);
       setShowNameChangeModal(false);
-      setIdDocumentFile(null);
       const successMsg = data.message || 'Name change request submitted for Super Admin review.';
       setStatus(successMsg);
       toast.success(successMsg);
@@ -697,7 +670,7 @@ export default function ProfileSettings() {
 
             <form onSubmit={handleNameChangeSubmit} style={{ padding: '20px 24px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '14px' }}>
               <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--taupe)', lineHeight: 1.5 }}>
-                To protect your signed Liability Waiver audit record, legal name updates require a valid government-issued ID and Super Admin approval.
+                To protect your signed Liability Waiver audit record, legal name updates require Super Admin approval.
               </p>
 
               {nameChangeError && (
@@ -746,24 +719,6 @@ export default function ProfileSettings() {
                 />
               </div>
 
-              <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--taupe)', marginBottom: '4px' }}>
-                  Valid Government ID (.jpg, .jpeg, .png, .pdf · Max 5MB) *
-                </label>
-                <input
-                  type="file"
-                  required
-                  accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
-                  onChange={(e) => setIdDocumentFile(e.target.files?.[0] || null)}
-                  style={{ width: '100%', padding: '0.45rem', border: '1px dashed rgba(164, 69, 31, 0.4)', borderRadius: '4px', background: '#FAF6EF', fontSize: '0.82rem' }}
-                />
-                {idDocumentFile && (
-                  <div style={{ fontSize: '0.75rem', color: 'var(--taupe)', marginTop: '4px' }}>
-                    Selected: <strong>{idDocumentFile.name}</strong> ({(idDocumentFile.size / 1024 / 1024).toFixed(2)} MB)
-                  </div>
-                )}
-              </div>
-
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '6px', paddingTop: '12px', borderTop: '1px solid rgba(0,0,0,0.08)' }}>
                 <button
                   type="button"
@@ -778,7 +733,7 @@ export default function ProfileSettings() {
                   disabled={nameChangeSubmitting}
                   style={{ background: 'var(--rust, #A4451F)', color: '#F7EFE1', border: 'none', padding: '8px 18px', borderRadius: '4px', fontSize: '0.82rem', fontWeight: 600, cursor: nameChangeSubmitting ? 'not-allowed' : 'pointer' }}
                 >
-                  {nameChangeSubmitting ? 'Uploading & Submitting...' : 'Submit for Approval'}
+                  {nameChangeSubmitting ? 'Submitting...' : 'Submit for Approval'}
                 </button>
               </div>
             </form>

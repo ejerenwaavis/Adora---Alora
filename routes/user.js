@@ -117,38 +117,16 @@ router.get('/name-change-request/latest', async (req, res) => {
 });
 
 // ── POST /api/user/name-change-request ───────────────────────────────────────
-router.post('/name-change-request', (req, res, next) => {
-  uploadIdDocument.single('document')(req, res, (err) => {
-    if (err) {
-      const msg = err.code === 'LIMIT_FILE_SIZE'
-        ? 'Uploaded Government ID exceeds the 5MB size limit.'
-        : err.message || 'Failed to upload Government ID document.';
-      return res.status(400).json({ error: msg });
-    }
-    next();
-  });
-}, async (req, res) => {
-  const cleanupUploadedFile = () => {
-    if (req.file && req.file.path && fs.existsSync(req.file.path)) {
-      try { fs.unlinkSync(req.file.path); } catch (_) {}
-    }
-  };
-
+router.post('/name-change-request', async (req, res) => {
   try {
-    if (!req.file) {
-      return res.status(400).json({ error: 'A valid Government ID document (.jpg, .png, or .pdf, max 5MB) is required.' });
-    }
-
     const { validateName } = require('../utils/validation');
     const firstCheck = validateName(req.body.requestedFirstName, 'Requested first name');
     if (!firstCheck.valid) {
-      cleanupUploadedFile();
       return res.status(400).json({ error: firstCheck.error });
     }
 
     const lastCheck = validateName(req.body.requestedLastName, 'Requested last name');
     if (!lastCheck.valid) {
-      cleanupUploadedFile();
       return res.status(400).json({ error: lastCheck.error });
     }
 
@@ -157,7 +135,6 @@ router.post('/name-change-request', (req, res, next) => {
       status: 'pending'
     });
     if (existingPending) {
-      cleanupUploadedFile();
       return res.status(400).json({ error: 'You already have a pending name change request awaiting review.' });
     }
 
@@ -167,7 +144,6 @@ router.post('/name-change-request', (req, res, next) => {
       firstCheck.normalized.toLowerCase() === currentFirst.toLowerCase() &&
       lastCheck.normalized.toLowerCase() === currentLast.toLowerCase()
     ) {
-      cleanupUploadedFile();
       return res.status(400).json({ error: 'Requested name is identical to your current legal name on file.' });
     }
 
@@ -180,9 +156,9 @@ router.post('/name-change-request', (req, res, next) => {
       requestedFirstName: firstCheck.normalized,
       requestedLastName: lastCheck.normalized,
       reason,
-      documentPath: req.file.path,
-      documentMimeType: req.file.mimetype,
-      documentOriginalName: req.file.originalname || path.basename(req.file.path),
+      documentPath: null,
+      documentMimeType: null,
+      documentOriginalName: '',
       status: 'pending'
     });
 
@@ -200,11 +176,10 @@ router.post('/name-change-request', (req, res, next) => {
     delete safeResponse.documentPath;
 
     res.status(201).json({
-      message: 'Name change request submitted. A Super Administrator will review your ID document shortly.',
+      message: 'Name change request submitted. A Super Administrator will review your request shortly.',
       request: safeResponse
     });
   } catch (err) {
-    cleanupUploadedFile();
     res.status(500).json({ error: err.message });
   }
 });

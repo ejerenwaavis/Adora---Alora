@@ -59,7 +59,6 @@ export default function SearchOverlay({ onClose }) {
     results.venues.length > 0 || 
     results.classes.length > 0 || 
     results.instructors.length > 0 || 
-    results.fashion.length > 0 ||
     results.cafe?.length > 0
   );
 
@@ -70,7 +69,6 @@ export default function SearchOverlay({ onClose }) {
       case 'venue': return 'Venue';
       case 'class': return 'Class';
       case 'instructor': return 'Instructor';
-      case 'fashion': return 'Fashion';
       case 'cafe': return 'Café';
       default: return type;
     }
@@ -180,26 +178,6 @@ export default function SearchOverlay({ onClose }) {
                             <span>Instructor</span>
                           </div>
                           <span className={styles.resultType}>{getTypeLabel('instructor')}</span>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {results.fashion.length > 0 && (
-                <div className={styles.resultGroup}>
-                  <h3>Fashion</h3>
-                  <ul>
-                    {results.fashion.map(item => (
-                      <li key={item._id} onClick={() => handleResultClick('/fashion')}>
-                        <div className={styles.resultItem}>
-                          {item.images?.[0] && <img src={item.images[0]} alt="" />}
-                          <div className={styles.resultText}>
-                            <strong>{item.name}</strong>
-                            <span>₦{(item.priceKobo / 100).toLocaleString()}</span>
-                          </div>
-                          <span className={styles.resultType}>{getTypeLabel('fashion')}</span>
                         </div>
                       </li>
                     ))}

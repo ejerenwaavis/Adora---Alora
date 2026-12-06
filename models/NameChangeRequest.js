@@ -34,11 +34,13 @@ const nameChangeRequestSchema = new mongoose.Schema({
   },
   documentPath: {
     type: String,
-    required: true
+    required: false,
+    default: null
   },
   documentMimeType: {
     type: String,
-    required: true
+    required: false,
+    default: null
   },
   documentOriginalName: {
     type: String,

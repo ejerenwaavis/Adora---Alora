@@ -228,20 +228,19 @@ router.get('/classes/timetable',  (req, res) => res.json({ status: 'Phase 5 — 
 router.get('/search', async (req, res) => {
   try {
     const q = req.query.q || '';
-    if (!q || q.length < 2) return res.json({ events: [], venues: [], classes: [], instructors: [], fashion: [] });
+    if (!q || q.length < 2) return res.json({ events: [], venues: [], classes: [], instructors: [] });
 
     const regex = new RegExp(q, 'i');
 
-    const [events, venues, classes, instructors, fashion, cafe] = await Promise.all([
+    const [events, venues, classes, instructors, cafe] = await Promise.all([
       EventRecord.find({ status: 'published', $or: [{ title: regex }, { description: regex }] }).limit(5),
       VenueSpace.find({ isActive: true, $or: [{ name: regex }, { description: regex }] }).limit(5),
       ClassType.find({ isActive: true, $or: [{ name: regex }, { description: regex }] }).limit(5),
       Instructor.find({ isActive: true, $or: [{ firstName: regex }, { lastName: regex }, { bio: regex }] }).limit(5),
-      FashionItem.find({ isActive: true, $or: [{ name: regex }, { description: regex }] }).limit(5),
       MenuItem.find({ isAvailable: true, $or: [{ name: regex }, { description: regex }] }).limit(5)
     ]);
 
-    res.json({ events, venues, classes, instructors, fashion, cafe });
+    res.json({ events, venues, classes, instructors, cafe });
   } catch (err) {
     res.status(500).json({ error: 'Search failed' });
   }
