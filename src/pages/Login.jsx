@@ -78,10 +78,18 @@ export default function Login() {
   }
 
   function redirectUser(user) {
-    if (['admin', 'content_editor', 'finance'].includes(user.role)) {
+    if (['admin', 'content_editor'].includes(user.role)) {
       navigate('/admin');
+    } else if (user.role === 'finance') {
+      navigate('/finance');
+    } else if (user.role === 'concierge') {
+      navigate('/concierge');
     } else if (user.role === 'clerk') {
       navigate('/clerk');
+    } else if (user.role === 'kitchen' || user.role === 'chef') {
+      navigate('/kitchen');
+    } else if (user.role === 'instructor') {
+      navigate('/instructor');
     } else {
       navigate('/account');
     }

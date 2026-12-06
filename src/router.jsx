@@ -86,6 +86,10 @@ import ConciergeLayout from './concierge/ConciergeLayout.jsx';
 import ConciergeDashboard from './concierge/ConciergeDashboard.jsx';
 import WhatsAppInbox from './concierge/WhatsAppInbox.jsx';
 
+// Instructor Dashboard
+import InstructorLayout from './instructor/InstructorLayout.jsx';
+import InstructorDashboard from './instructor/InstructorDashboard.jsx';
+
 // ── Role-Based Home Redirect ──────────────────────────────────────────────────
 function StaffHomeRedirect() {
   const { user, loading } = useAuth();
@@ -112,69 +116,8 @@ if (window.location.search.includes('hq=false')) localStorage.removeItem('hq_ove
 
 const isInternal = host.startsWith('hq.') || host.startsWith('staff.') || host.startsWith('portal.') || host.startsWith('admin.') || localStorage.getItem('hq_override') === 'true';
 
-// ── Public Router ─────────────────────────────────────────────────────────────
-const publicRouter = createBrowserRouter([
-  {
-    path: '/',
-    element: <PageShell />,
-    children: [
-      { index: true,                    element: <Home /> },
-      { path: 'our-house',              element: <Home /> },
-      { path: 'movement',               element: <Movement /> },
-      { path: 'cafe',                   element: <Cafe /> },
-      { path: 'fashion',                element: <Fashion /> },
-      { path: 'venue-hire',             element: <VenueHire /> },
-      { path: 'venue-hire/the-loft',    element: <VenueHire section="loft" /> },
-      { path: 'events',                 element: <Events /> },
-      { path: 'events/:slug',           element: <Events detail /> },
-      { path: 'visit',                  element: <Visit /> },
-      { path: 'check-in',               element: <KioskCheckIn /> },
-      
-      { path: 'login',                  element: <Login /> },
-      { path: 'register',               element: <Register /> },
-      { path: 'forgot-password',        element: <ForgotPassword /> },
-      { path: 'reset-password',         element: <ResetPassword /> },
-      { path: 'member/waiver',          element: <RequireAuth><WaiverPage /></RequireAuth> },
-      { path: 'payment/verify',         element: <PaymentVerify /> },
-      { path: 'cafe/verify',            element: <PaymentVerify /> },
-    ],
-  },
-  {
-    path: '/account',
-    element: <RequireAuth><AccountLayout /></RequireAuth>,
-    children: [
-      { index: true, element: <Dashboard /> },
-      { path: 'orders', element: <OrdersPage /> },
-      { path: 'profile', element: <ProfileSettings /> },
-      { path: 'waiver', element: <WaiverPage /> },
-      { path: 'billing', element: <BillingPage /> },
-    ]
-  },
-  { path: '/developer/logs', element: <DeveloperLogs /> },
-  { path: '*', element: <Navigate to="/" replace /> },
-]);
-
-import InstructorLayout from './instructor/InstructorLayout.jsx';
-import InstructorDashboard from './instructor/InstructorDashboard.jsx';
-
-// ── Internal Staff Router ─────────────────────────────────────────────────────
-const internalRouter = createBrowserRouter([
-  {
-    path: '/',
-    element: <StaffHomeRedirect />
-  },
-  {
-    path: '/login',
-    element: <Login /> // You might want a custom StaffLogin later
-  },
-  {
-    path: '/payment/verify',
-    element: <PaymentVerify />
-  },
-  {
-    path: '/cafe/verify',
-    element: <PaymentVerify />
-  },
+// ── Shared Internal Staff Routes ──────────────────────────────────────────────
+const internalStaffRoutes = [
   {
     path: '/finance',
     element: <RequireRole roles={['admin','finance']}><FinanceLayout /></RequireRole>,
@@ -194,7 +137,7 @@ const internalRouter = createBrowserRouter([
   },
   {
     path: '/instructor',
-    element: <InstructorLayout />,
+    element: <RequireRole roles={['admin','instructor']}><InstructorLayout /></RequireRole>,
     children: [
       { index: true, element: <InstructorDashboard /> }
     ]
@@ -235,6 +178,71 @@ const internalRouter = createBrowserRouter([
     path: '/kitchen',
     element: <RequireRole roles={['admin','kitchen','chef']}><KitchenKDS /></RequireRole>
   },
+];
+
+// ── Public Router ─────────────────────────────────────────────────────────────
+const publicRouter = createBrowserRouter([
+  {
+    path: '/',
+    element: <PageShell />,
+    children: [
+      { index: true,                    element: <Home /> },
+      { path: 'our-house',              element: <Home /> },
+      { path: 'movement',               element: <Movement /> },
+      { path: 'cafe',                   element: <Cafe /> },
+      { path: 'fashion',                element: <Fashion /> },
+      { path: 'venue-hire',             element: <VenueHire /> },
+      { path: 'venue-hire/the-loft',    element: <VenueHire section="loft" /> },
+      { path: 'events',                 element: <Events /> },
+      { path: 'events/:slug',           element: <Events detail /> },
+      { path: 'visit',                  element: <Visit /> },
+      { path: 'check-in',               element: <KioskCheckIn /> },
+      
+      { path: 'login',                  element: <Login /> },
+      { path: 'register',               element: <Register /> },
+      { path: 'forgot-password',        element: <ForgotPassword /> },
+      { path: 'reset-password',         element: <ResetPassword /> },
+      { path: 'member/waiver',          element: <RequireAuth><WaiverPage /></RequireAuth> },
+      { path: 'payment/verify',         element: <PaymentVerify /> },
+      { path: 'cafe/verify',            element: <PaymentVerify /> },
+    ],
+  },
+  {
+    path: '/account',
+    element: <RequireAuth><AccountLayout /></RequireAuth>,
+    children: [
+      { index: true, element: <Dashboard /> },
+      { path: 'orders', element: <OrdersPage /> },
+      { path: 'profile', element: <ProfileSettings /> },
+      { path: 'waiver', element: <WaiverPage /> },
+      { path: 'billing', element: <BillingPage /> },
+    ]
+  },
+  { path: '/hq', element: <StaffHomeRedirect /> },
+  ...internalStaffRoutes,
+  { path: '/developer/logs', element: <DeveloperLogs /> },
+  { path: '*', element: <Navigate to="/" replace /> },
+]);
+
+// ── Internal Staff Router ─────────────────────────────────────────────────────
+const internalRouter = createBrowserRouter([
+  {
+    path: '/',
+    element: <StaffHomeRedirect />
+  },
+  {
+    path: '/login',
+    element: <Login /> // You might want a custom StaffLogin later
+  },
+  {
+    path: '/payment/verify',
+    element: <PaymentVerify />
+  },
+  {
+    path: '/cafe/verify',
+    element: <PaymentVerify />
+  },
+  ...internalStaffRoutes,
   {
     path: '/developer/logs',
     element: <DeveloperLogs />
